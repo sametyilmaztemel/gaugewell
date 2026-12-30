@@ -219,3 +219,16 @@ private func at(_ stamp: String) -> Date { Date(timeIntervalSince1970: TimeInter
     let accounts = await home.engine.scan(now: home.now).summary.accounts[.all]
     #expect(accounts?.mapValues(\.messages) == ["one@example.com": 1, home.other: 1])
 }
+
+@Test func removedAccountsLeaveEveryFigure() async throws {
+    let home = Home(); defer { home.remove() }
+    try home.session("a", account: home.account, created: 1)
+    try home.session("b", account: home.other, created: 1)
+    try home.write(".claude/projects/p/a.jsonl", line("m1", session: "a", output: 1))
+    try home.write(".claude/projects/p/b.jsonl", line("m2", session: "b", output: 5))
+    let all = await home.engine.scan(now: home.now).summary
+    let shown = all.without([home.other])
+    #expect(all.total(.all).output == 6 && shown.total(.all).output == 1)
+    #expect(shown.models[.all]?[home.other] == nil && shown.days.allSatisfy { $0.account == home.account })
+    #expect(all.without([]) == all)
+}

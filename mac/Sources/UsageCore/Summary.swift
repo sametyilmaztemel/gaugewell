@@ -43,6 +43,16 @@ public struct Summary: Equatable, Sendable {
         (accounts[period] ?? [:]).values.reduce(into: Tokens()) { $0 += $1 }
     }
 
+    /// The same figures without some accounts. The ledger keeps their history.
+    public func without(_ hidden: Set<String>) -> Summary {
+        guard !hidden.isEmpty else { return self }
+        var copy = self
+        copy.accounts = accounts.mapValues { $0.filter { !hidden.contains($0.key) } }
+        copy.models = models.mapValues { $0.filter { !hidden.contains($0.key) } }
+        copy.days = days.filter { !hidden.contains($0.account) }
+        return copy
+    }
+
     static func make(ledger: Ledger, accounts: Accounts? = nil, now: Date = Date(), calendar: Calendar = .current, chartDays: Int = 14) -> Summary {
         struct Best { var entry: Entry; var account: String; var rank: (Int, Double) }
         let accounts = accounts ?? Accounts(ledger: ledger)

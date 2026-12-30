@@ -19,7 +19,8 @@ enum Main {
             done.wait()
         } else if let flag = CommandLine.arguments.firstIndex(of: "--snapshot"), CommandLine.arguments.count > flag + 1 {
             let period = CommandLine.arguments.dropFirst(flag + 2).first.flatMap(Period.init(rawValue:))
-            MainActor.assumeIsolated { Snapshot.run(to: CommandLine.arguments[flag + 1], period: period) }
+            let settings = CommandLine.arguments.contains("settings")
+            MainActor.assumeIsolated { Snapshot.run(to: CommandLine.arguments[flag + 1], period: period, settings: settings) }
         } else {
             ClaudeManagerApp.main()
         }
@@ -71,8 +72,10 @@ struct MenuBarLabel: View {
     var body: some View {
         Image(systemName: model.pendingUpdate == nil ? "chart.bar.fill" : "arrow.down.circle.fill")
             .accessibilityLabel(model.pendingUpdate == nil ? "Claude Manager" : "Claude Manager, Claude güncellemesi bekliyor")
-        if let reading = model.reading, let period = Period(rawValue: period) {
-            Text(Format.tokens(reading.summary.total(period).total))
+        if period == "limit" {
+            if let left = model.lowestRemaining { Text("%\(Int(left.rounded(.down)))") }
+        } else if model.reading != nil, let period = Period(rawValue: period) {
+            Text(Format.tokens(model.summary.total(period).total))
         }
     }
 }

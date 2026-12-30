@@ -35,7 +35,7 @@ Hesaplar e-postayla görünür. Satıra sağ tıklayıp ad verebilirsin, e-posta
 | Codex | Tarayıcı, resmî `codex login` | ChatGPT uygulaması (içindeki `codex` kullanılır) |
 | OpenRouter, DeepSeek | API anahtarı | |
 
-Hesap satırındaki "Canlı limit için giriş yap…" ya da "Hesap ekle" menüsünü kullan. Tarayıcıda başka bir hesap açıksa giriş sayfasında hesabı değiştir. Çıkmak için limitlere sağ tıkla. Limitler 5 dakikada bir okunur, okumak token harcamaz. Giriş yapılmamış hesapta Claude uygulamasının ara sıra kaydettiği son yüzde, o limit yenilenene kadar yaşıyla görünür.
+Hesap satırındaki "Canlı limit için giriş yap…" ya da "Hesap ekle" menüsünü kullan. Tarayıcıda başka bir hesap açıksa giriş sayfasında hesabı değiştir. Kaldırmak için dişliden ayarları aç, hesapları işaretle, "Seçilenleri kaldır…"a bas. Buradaki giriş kapanır, token geçmişi kalır, Claude hesabı "Kaldırılanlar"dan geri gelir, diğerlerini yeniden eklemek gerekir. Claude uygulamasındaki oturumlara dokunmaz. Limitler 5 dakikada bir okunur, okumak token harcamaz. Giriş yapılmamış hesapta Claude uygulamasının ara sıra kaydettiği son yüzde, o limit yenilenene kadar yaşıyla görünür.
 
 ## Sayılar nereden geliyor
 

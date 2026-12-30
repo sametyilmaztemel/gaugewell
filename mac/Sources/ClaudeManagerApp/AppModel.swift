@@ -2,6 +2,16 @@ import AppKit
 import Observation
 import UsageCore
 
+/// A row in the settings: a Claude account seen anywhere, or an account of another provider.
+struct ManagedAccount: Identifiable {
+    var id: String
+    var title: String
+    var detail: String
+    var isSignedIn: Bool
+    var canRename: Bool
+    var linked: [LinkedAccount]
+}
+
 @MainActor @Observable
 final class AppModel {
     private(set) var reading: Reading?
@@ -28,6 +38,17 @@ final class AppModel {
         didSet { UserDefaults.standard.set(names, forKey: "accountNames") }
     }
 
+    /// Removed by the user. Their history stays in the ledger, so they can come back.
+    private var hidden = Set(UserDefaults.standard.stringArray(forKey: "hiddenAccounts") ?? []) {
+        didSet { UserDefaults.standard.set(hidden.sorted(), forKey: "hiddenAccounts") }
+    }
+    /// Email by account id, kept after a sign-out: usage that names only the id must stay with its account.
+    @ObservationIgnored private var knownEmails = UserDefaults.standard.dictionary(forKey: "accountEmails") as? [String: String] ?? [:] {
+        didSet { if knownEmails != oldValue { UserDefaults.standard.set(knownEmails, forKey: "accountEmails") } }
+    }
+    private var isRemoving = false
+    var isBusy: Bool { isRemoving || pendingLogin != nil }
+
     @ObservationIgnored private let engine = UsageEngine()
     @ObservationIgnored private let center = AccountCenter()
     @ObservationIgnored private var isReadingLimits = false
@@ -49,9 +70,8 @@ final class AppModel {
         guard !isScanning else { return }
         isScanning = true
         Task {
-            let known = linked.filter { $0.kind == .claude }
-            let emails = Dictionary(known.compactMap { account in account.accountID.map { ($0, account.name) } }) { first, _ in first }
-            var reading = await engine.scan(emails: emails)
+            remember(linked)
+            var reading = await engine.scan(emails: knownEmails)
             let profiles = reading.profiles
             let (running, update) = await Task.detached { (ManagerCommand.running(profiles), PendingUpdate.version()) }.value
             for index in reading.profiles.indices { reading.profiles[index].isRunning = running.contains(reading.profiles[index].id) }
@@ -63,6 +83,12 @@ final class AppModel {
         }
     }
 
+    private func remember(_ accounts: [LinkedAccount]) {
+        for account in accounts where account.kind == .claude {
+            if let id = account.accountID { knownEmails[id] = account.name }
+        }
+    }
+
     /// A name given while only the account id was known follows the account to its email.
     private func moveNames(_ emails: [String: String]) {
         var moved = names
@@ -71,6 +97,8 @@ final class AppModel {
             if moved[email, default: ""].isEmpty { moved[email] = name }
         }
         if moved != names { names = moved }
+        let known = Set(hidden.map { emails[$0] ?? $0 })
+        if known != hidden { hidden = known }
     }
 
     func flush() async { await engine.flush() }
@@ -81,8 +109,58 @@ final class AppModel {
         return account.contains("@") ? account : "Hesap \(account.prefix(4))"
     }
 
+    /// Usage of the accounts that are shown.
+    var summary: Summary { reading?.summary.without(hidden) ?? Summary() }
+
+    var accounts: [String] { allAccounts.filter { !hidden.contains($0) } }
+    var hiddenAccounts: [String] { allAccounts.filter { hidden.contains($0) } }
+
+    /// The position counts removed accounts too, so removing one does not recolour the others.
+    func position(_ account: String) -> Int { allAccounts.firstIndex(of: account) ?? 0 }
+
+    var manageableAccounts: [ManagedAccount] {
+        let claude = accounts.map { account in
+            let own = linkedClaude(account), signedIn = own.contains { !$0.needsLogin }
+            let state = signedIn ? "Giriş yapıldı" : account == Summary.unknown ? "Hesabı kayıtta yazmayan oturumlar" : "Giriş yapılmadı"
+            return ManagedAccount(id: account, title: name(account), detail: [email(account), state].compactMap { $0 }.joined(separator: " · "),
+                                  isSignedIn: signedIn, canRename: account != Summary.unknown, linked: own)
+        }
+        return claude + otherAccounts.map {
+            ManagedAccount(id: $0.id, title: $0.name, detail: "\($0.kind.title) · \($0.needsLogin ? "Giriş gerekiyor" : "Giriş yapıldı")",
+                           isSignedIn: !$0.needsLogin, canRename: false, linked: [$0])
+        }
+    }
+
+    /// Signs the accounts out here and takes them off the panel. Returns the ones that could not be removed.
+    func remove(_ accounts: [ManagedAccount]) async -> Set<String> {
+        guard !isBusy else { return Set(accounts.map(\.id)) }
+        isRemoving = true
+        defer { isRemoving = false }
+        var failed: [ManagedAccount] = []
+        for account in accounts {
+            remember(account.linked)
+            do {
+                for own in account.linked { try await center.signOut(own.id) }
+                if !account.linked.contains(where: { $0.kind != .claude }) { hidden.insert(account.id) }
+            } catch { failed.append(account) }
+        }
+        linked = await center.list()
+        let done = accounts.count - failed.count
+        notice = failed.isEmpty ? "\(done) hesap kaldırıldı." : "Çıkış yapılamadığı için kaldırılamadı: \(failed.map(\.title).joined(separator: ", "))"
+        return Set(failed.map(\.id))
+    }
+
+    func restore(_ account: String) { hidden.remove(account) }
+
+    /// The smallest share left among the limits that were read recently.
+    var lowestRemaining: Double? {
+        linked.filter { $0.kind != .claude || !hidden.contains($0.name) }.compactMap(\.reading)
+            .filter { Date().timeIntervalSince($0.readAt) < 3600 }
+            .flatMap { $0.current() }.map(\.window.remaining).min()
+    }
+
     /// Every account with usage or a signed-in profile, in a fixed order so that colours stay put.
-    var accounts: [String] {
+    private var allAccounts: [String] {
         guard let reading else { return [] }
         var ids = Set((reading.summary.accounts[.all] ?? [:]).keys)
         ids.formUnion(reading.profiles.compactMap(\.currentAccount))
@@ -129,6 +207,10 @@ final class AppModel {
         Task {
             do {
                 let account = try await center.signIn(kind, email: email)
+                if kind == .claude {
+                    hidden.remove(account.name)
+                    if let id = account.accountID { hidden.remove(id) }
+                }
                 loginNotice = email != nil && account.name != email ? "Tarayıcıda \(account.name) açıktı, o hesap eklendi." : "\(account.name) eklendi."
             } catch { loginNotice = error.localizedDescription }
             linked = await center.list()

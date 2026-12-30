@@ -1,11 +1,15 @@
 import Charts
-import ServiceManagement
 import SwiftUI
 import UsageCore
 
 struct PanelView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("panelPeriod") private var period = Period.today
+    @AppStorage("sortsByUsage") private var sortsByUsage = false
+    @AppStorage("showsChart") private var showsChart = true
+    @AppStorage("showsProviders") private var showsProviders = true
+    @AppStorage("showsProfiles") private var showsProfiles = true
+    @State var showsSettings = false
     @State private var expanded: String?
     @State private var contentHeight: CGFloat = 0
 
@@ -19,7 +23,7 @@ struct PanelView: View {
             .scrollBounceBehavior(.basedOnSize)
             .frame(height: min(max(contentHeight, 80), (NSScreen.main?.visibleFrame.height ?? 800) - 90))
             Divider()
-            FooterView()
+            FooterView(showsSettings: $showsSettings)
         }
         .padding(14)
         .frame(width: 360)
@@ -29,15 +33,7 @@ struct PanelView: View {
     @ViewBuilder private var content: some View {
         if let reading = model.reading {
             if let version = model.pendingUpdate { UpdateNotice(version: version, running: reading.profiles.filter(\.isRunning)) }
-            header(reading)
-            Picker("Dönem", selection: $period) {
-                ForEach(Period.allCases) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.segmented).labelsHidden()
-            accounts(reading.summary)
-            UsageChart(days: reading.summary.days, accounts: model.accounts)
-            ProvidersView()
-            ProfilesView(profiles: reading.profiles)
+            if showsSettings { SettingsView() } else { usage(reading) }
             ForEach([reading.error, model.accountProblem, model.loginNotice, model.notice].compactMap { $0 }, id: \.self) { message in
                 Text(message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
@@ -47,8 +43,21 @@ struct PanelView: View {
         }
     }
 
-    private func header(_ reading: Reading) -> some View {
-        let total = reading.summary.total(period)
+    @ViewBuilder private func usage(_ reading: Reading) -> some View {
+        header
+        Picker("Dönem", selection: $period) {
+            ForEach(Period.allCases) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.segmented).labelsHidden()
+        accounts(model.summary)
+        if showsChart { UsageChart(days: model.summary.days, accounts: model.accounts) }
+        // A sign-in in progress has its cancel button here.
+        if showsProviders || model.pendingLogin != nil { ProvidersView() }
+        if showsProfiles { ProfilesView(profiles: reading.profiles) }
+    }
+
+    private var header: some View {
+        let total = model.summary.total(period)
         return VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline) {
                 Text(Format.tokens(total.total)).font(.system(size: 28, weight: .semibold, design: .rounded))
@@ -66,11 +75,13 @@ struct PanelView: View {
         let usage = summary.accounts[period] ?? [:]
         let largest = max(usage.values.map(\.total).max() ?? 0, 1)
         return VStack(spacing: 8) {
-            let rows = Array(model.accounts.enumerated()).filter { $0.element != Summary.unknown || usage[$0.element] != nil }
-            ForEach(rows, id: \.element) { index, account in
+            let shown = model.accounts.filter { $0 != Summary.unknown || usage[$0] != nil }
+            let rows = sortsByUsage ? shown.sorted { (usage[$0]?.total ?? 0, $1) > (usage[$1]?.total ?? 0, $0) } : shown
+            if rows.isEmpty { Text("Gösterilecek hesap yok. Ayarlardan (⌘,) ekleyebilir ya da geri getirebilirsin.").font(.caption).foregroundStyle(.secondary) }
+            ForEach(rows, id: \.self) { account in
                 let tokens = usage[account] ?? Tokens()
                 AccountRow(account: account, tokens: tokens, share: Double(tokens.total) / Double(largest),
-                           color: UsageChart.color(index, account: account),
+                           color: UsageChart.color(model.position(account), account: account),
                            models: summary.models[period]?[account] ?? [:],
                            isExpanded: expanded == account) {
                     expanded = expanded == account ? nil : account
@@ -118,7 +129,12 @@ struct AccountRow: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .contextMenu { if account != Summary.unknown { Button("Adını değiştir…", action: rename) } }
+                .contextMenu {
+                    if account != Summary.unknown {
+                        Button("Adını değiştir…", action: rename)
+                        if account.contains("@") { Button("E-postayı kopyala") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(account, forType: .string) } }
+                    }
+                }
             }
             LevelBar(value: share, color: color)
             if account != Summary.unknown { limits }
@@ -203,7 +219,7 @@ struct UsageChart: View {
                 BarMark(x: .value("Gün", day.day, unit: .day), y: .value("Token", day.tokens.total))
                     .foregroundStyle(by: .value("Hesap", day.account))
             }
-            .chartForegroundStyleScale(domain: accounts, range: accounts.enumerated().map { Self.color($0.offset, account: $0.element) })
+            .chartForegroundStyleScale(domain: accounts, range: accounts.map { Self.color(model.position($0), account: $0) })
             .chartLegend(.hidden)
             .chartXScale(domain: Self.range())
             .chartXAxis {
@@ -299,48 +315,37 @@ struct WindowRow: View {
     private var color: Color { window.remaining <= 10 ? .red : isFast ? .orange : .green }
 }
 
-struct ProvidersView: View {
+/// The menu that adds an account, with whatever the chosen kind needs next.
+struct AddAccountView: View {
     @Environment(AppModel.self) private var model
+    let title: String
     @State private var keyKind: ProviderKind?
     @State private var key = ""
     @State private var isChecking = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("Diğer sağlayıcılar").foregroundStyle(.secondary)
-                Spacer()
-                Menu("Hesap ekle") {
-                    ForEach(ProviderKind.allCases) { kind in
-                        Button(kind.usesKey ? "\(kind.title) (API anahtarı)" : kind.title) {
-                            if kind.usesKey { key = ""; keyKind = kind } else { model.signIn(kind) }
-                        }
+        HStack {
+            Text(title)
+            Spacer()
+            Menu("Hesap ekle") {
+                ForEach(ProviderKind.allCases) { kind in
+                    Button(kind.usesKey ? "\(kind.title) (API anahtarı)" : kind.title) {
+                        if kind.usesKey { key = ""; keyKind = kind } else { model.signIn(kind) }
                     }
                 }
-                .menuStyle(.borderlessButton).fixedSize().disabled(model.pendingLogin != nil)
             }
-            if let pending = model.pendingLogin {
-                HStack {
-                    ProgressView().controlSize(.mini)
-                    Text("\(pending.title) girişi tarayıcıda bekleniyor…")
-                    Spacer()
-                    Button("Vazgeç") { model.cancelSignIn() }.buttonStyle(.link)
-                }
-            }
-            if let keyKind { keyField(keyKind) }
-            if model.otherAccounts.isEmpty, keyKind == nil, model.pendingLogin == nil { Text("Henüz yok").foregroundStyle(.tertiary) }
-            ForEach(model.otherAccounts) { account in
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text(account.name == account.kind.title ? account.name : account.kind.usesKey ? account.name : "\(account.kind.title) · \(account.name)")
-                            .lineLimit(1).truncationMode(.middle)
-                        if let plan = account.reading?.plan { Text(plan).foregroundStyle(.secondary) }
-                    }
-                    LinkedLimitsView(account: account, showsPlan: false)
-                }
-            }
+            .menuStyle(.borderlessButton).fixedSize().disabled(model.isBusy)
         }
-        .font(.caption)
+        if let pending = model.pendingLogin {
+            HStack {
+                ProgressView().controlSize(.mini)
+                Text("\(pending.title) girişi tarayıcıda bekleniyor…")
+                Spacer()
+                Button("Vazgeç") { model.cancelSignIn() }.buttonStyle(.link)
+            }
+            .font(.caption)
+        }
+        if let keyKind { keyField(keyKind) }
     }
 
     private func keyField(_ kind: ProviderKind) -> some View {
@@ -359,6 +364,28 @@ struct ProvidersView: View {
             if await model.addKey(kind, key: key) { key = ""; keyKind = nil }
             isChecking = false
         }
+    }
+}
+
+struct ProvidersView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            AddAccountView(title: "Diğer sağlayıcılar").foregroundStyle(.secondary)
+            if model.otherAccounts.isEmpty { Text("Henüz yok").foregroundStyle(.tertiary) }
+            ForEach(model.otherAccounts) { account in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(account.name == account.kind.title ? account.name : account.kind.usesKey ? account.name : "\(account.kind.title) · \(account.name)")
+                            .lineLimit(1).truncationMode(.middle)
+                        if let plan = account.reading?.plan { Text(plan).foregroundStyle(.secondary) }
+                    }
+                    LinkedLimitsView(account: account, showsPlan: false)
+                }
+            }
+        }
+        .font(.caption)
     }
 }
 
@@ -410,41 +437,22 @@ struct ProfilesView: View {
 
 struct FooterView: View {
     @Environment(AppModel.self) private var model
-    @AppStorage("menuBarPeriod") private var menuBarPeriod = "today"
-    @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
+    @Binding var showsSettings: Bool
 
     var body: some View {
-        HStack {
-            if let scanned = model.reading?.scannedAt {
+        HStack(spacing: 12) {
+            if showsSettings {
+                Button { showsSettings = false } label: { Label("Geri", systemImage: "chevron.left") }
+                    .keyboardShortcut(.cancelAction)
+            } else if let scanned = model.reading?.scannedAt {
                 Text("Güncellendi \(scanned.formatted(date: .omitted, time: .shortened))").font(.caption).foregroundStyle(.tertiary)
             }
             Spacer()
-            Menu {
-                Picker("Menü çubuğunda", selection: $menuBarPeriod) {
-                    ForEach([Period.today, .week, .month]) { Text($0.title).tag($0.rawValue) }
-                    Text("Yalnızca simge").tag("none")
-                }
-                Toggle("Girişte aç", isOn: Binding(get: { opensAtLogin }, set: setLogin))
-                Button("Yenile") { model.refresh(limits: true) }
-                Button("SSH ayarlarını eşitle") { model.syncSSH() }.disabled(!ManagerCommand.isInstalled)
-                Divider()
-                Button("Çık") { NSApp.terminate(nil) }
-            } label: {
-                Image(systemName: "gearshape")
-            }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Ayarlar")
+            Button { model.refresh(limits: true) } label: { Image(systemName: "arrow.clockwise") }
+                .keyboardShortcut("r").help("Yenile (⌘R)").accessibilityLabel("Yenile")
+            Button { showsSettings.toggle() } label: { Image(systemName: showsSettings ? "gearshape.fill" : "gearshape") }
+                .keyboardShortcut(",").help("Ayarlar (⌘,)").accessibilityLabel("Ayarlar")
         }
-        .onAppear { opensAtLogin = SMAppService.mainApp.status == .enabled }
-    }
-
-    private func setLogin(_ enabled: Bool) {
-        do {
-            if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-        } catch { model.notice = "Girişte açma ayarı değişmedi: \(error.localizedDescription)" }
-        if enabled, SMAppService.mainApp.status == .requiresApproval {
-            model.notice = "Sistem Ayarları › Genel › Oturum Açma Öğeleri bölümünden izin ver."
-            SMAppService.openSystemSettingsLoginItems()
-        }
-        opensAtLogin = SMAppService.mainApp.status == .enabled
+        .buttonStyle(.borderless)
     }
 }

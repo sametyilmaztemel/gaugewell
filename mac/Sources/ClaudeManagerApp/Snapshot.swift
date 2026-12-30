@@ -2,16 +2,16 @@ import AppKit
 import SwiftUI
 import UsageCore
 
-/// `ClaudeManager --snapshot file.png [today|week|month|all]` draws the panel off screen, for checking the layout.
+/// `ClaudeManager --snapshot file.png [today|week|month|all|settings]` draws the panel off screen, for checking the layout.
 @MainActor
 enum Snapshot {
-    static func run(to path: String, period: Period?) {
+    static func run(to path: String, period: Period?, settings: Bool) {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         if let period { UserDefaults.standard.setVolatileDomain(["panelPeriod": period.rawValue], forName: UserDefaults.argumentDomain) }
         let model = AppModel()
         model.start()
-        let host = NSHostingView(rootView: PanelView().environment(model).background(Color(nsColor: .windowBackgroundColor)))
+        let host = NSHostingView(rootView: PanelView(showsSettings: settings).environment(model).background(Color(nsColor: .windowBackgroundColor)))
         let window = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: 360, height: 700), styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = host
         window.orderBack(nil)
