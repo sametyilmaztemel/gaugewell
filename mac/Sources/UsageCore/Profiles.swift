@@ -1,0 +1,108 @@
+import Foundation
+
+public struct SessionOwner: Codable, Equatable, Sendable {
+    public var account: String
+    public var createdAt: Double
+}
+
+public struct LimitSample: Equatable, Sendable {
+    public var time: Date
+    public var session: Double?
+    public var weekly: Double?
+}
+
+/// One Claude Desktop data folder, numbered the way the `claude-manager` command numbers them.
+public struct Profile: Identifiable, Equatable, Sendable {
+    public var id: Int
+    public var folder: String
+    public var currentAccount: String?
+    public var limits: LimitSample?
+    public var isRunning = false
+    public var label: String { id == 1 ? "Ana" : "Account\(id)" }
+}
+
+/// Reads only session metadata, the last signed-in account id and the plan history.
+/// Never opens cookies or the Keychain. `config.json` also holds Claude's sign-in cache:
+/// the file is parsed in memory, but only `lastKnownAccountUuid` is kept.
+final class ProfileReader {
+    let support: String
+    private var seen: [String: Date] = [:]
+
+    init(support: String) { self.support = support }
+
+    func profiles() -> [Profile] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: support)) ?? []
+        var found: [Profile] = []
+        for name in names {
+            let number: Int
+            if name == "Claude" { number = 1 }
+            else if name.hasPrefix("Claude-Account"), let n = Int(name.dropFirst("Claude-Account".count)), n > 1 { number = n }
+            else { continue }
+            let folder = support + "/" + name
+            var isFolder: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: folder, isDirectory: &isFolder), isFolder.boolValue else { continue }
+            let config = Self.object(folder + "/config.json")
+            found.append(Profile(id: number, folder: folder,
+                                 currentAccount: config?["lastKnownAccountUuid"] as? String,
+                                 limits: Self.lastSample(folder + "/plan-usage-history.json")))
+        }
+        return found.sorted { $0.id < $1.id }
+    }
+
+    static func object(_ path: String) -> [String: Any]? {
+        guard let data = FileManager.default.contents(atPath: path) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    static func lastSample(_ path: String) -> LimitSample? {
+        guard let samples = object(path)?["samples"] as? [[String: Any]],
+              let last = samples.max(by: { stamp($0) < stamp($1) }), stamp(last) > 0,
+              let usage = last["u"] as? [String: Any] else { return nil }
+        return LimitSample(time: Date(timeIntervalSince1970: stamp(last) / 1000),
+                           session: (usage["fh"] as? NSNumber)?.doubleValue,
+                           weekly: (usage["sd"] as? NSNumber)?.doubleValue)
+    }
+
+    private static func stamp(_ sample: [String: Any]) -> Double { (sample["t"] as? NSNumber)?.doubleValue ?? 0 }
+
+    /// Session files live in `claude-code-sessions/<account>/<organization>/`. Returns whether anything changed.
+    func updateOwners(_ owners: inout [String: SessionOwner], profiles: [Profile]) -> Bool {
+        var changed = false
+        let manager = FileManager.default
+        for profile in profiles {
+            let root = profile.folder + "/claude-code-sessions"
+            for account in (try? manager.contentsOfDirectory(atPath: root)) ?? [] where UUID(uuidString: account) != nil {
+                for organization in (try? manager.contentsOfDirectory(atPath: root + "/" + account)) ?? [] {
+                    let folder = root + "/" + account + "/" + organization
+                    for name in (try? manager.contentsOfDirectory(atPath: folder)) ?? [] where name.hasSuffix(".json") {
+                        let path = folder + "/" + name
+                        let modified = (try? manager.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+                        if let modified, seen[path] == modified { continue }
+                        guard let session = Self.object(path), session["sessionId"] != nil else { continue }
+                        seen[path] = modified
+                        let created = (session["createdAt"] as? NSNumber)?.doubleValue ?? 0
+                        for id in Self.transcriptIDs(session) {
+                            let owner = SessionOwner(account: account, createdAt: created)
+                            if let known = owners[id], known.createdAt <= created { continue }
+                            owners[id] = owner
+                            changed = true
+                        }
+                    }
+                }
+            }
+        }
+        return changed
+    }
+
+    static func transcriptIDs(_ session: [String: Any]) -> Set<String> {
+        var ids = Set<String>()
+        for key in ["cliSessionId", "lastAssistantCliSessionId"] { if let id = session[key] as? String { ids.insert(id) } }
+        for key in ["priorCliSessionIds", "priorRemoteCliSessionIds"] {
+            ids.formUnion((session[key] as? [Any] ?? []).compactMap { $0 as? String })
+        }
+        if let remote = session["sshRemoteTranscriptPath"] as? String {
+            ids.insert(((remote as NSString).lastPathComponent as NSString).deletingPathExtension)
+        }
+        return ids
+    }
+}
