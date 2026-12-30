@@ -12,6 +12,8 @@ final class AppModel {
     /// Stays until the next sign-in: the panel is closed while the browser is in front.
     private(set) var loginNotice: String?
     private(set) var isScanning = false
+    /// The Claude version that waits for every profile to close.
+    private(set) var pendingUpdate: String?
     var notice: String? {
         didSet {
             noticeTimer?.cancel()
@@ -51,8 +53,10 @@ final class AppModel {
             let emails = Dictionary(known.compactMap { account in account.accountID.map { ($0, account.name) } }) { first, _ in first }
             var reading = await engine.scan(emails: emails)
             let profiles = reading.profiles
-            let running = await Task.detached { ManagerCommand.running(profiles) }.value
+            let (running, update) = await Task.detached { (ManagerCommand.running(profiles), PendingUpdate.version()) }.value
             for index in reading.profiles.indices { reading.profiles[index].isRunning = running.contains(reading.profiles[index].id) }
+            // With every profile closed the update is installing itself.
+            pendingUpdate = running.isEmpty ? nil : update
             self.reading = reading
             moveNames(reading.emails)
             isScanning = false
@@ -98,9 +102,9 @@ final class AppModel {
         linked.filter { $0.kind == .claude && $0.name == account }
     }
 
-    /// Claude Desktop's own rare record, for accounts that are not signed in here.
+    /// Claude Desktop's own rare record, for accounts whose limits were never read here.
     func desktopLimits(_ account: String) -> LimitReading? {
-        guard linkedClaude(account).isEmpty else { return nil }
+        guard linkedClaude(account).allSatisfy({ $0.reading == nil }) else { return nil }
         return reading?.profiles.filter { $0.currentAccount == account }.compactMap { $0.limits?.reading }.max { $0.readAt < $1.readAt }
     }
 

@@ -58,6 +58,8 @@ public struct LinkedAccount: Codable, Equatable, Identifiable, Sendable {
     public var needsLogin = false
     public var failures = 0
     public var nextRead = Date.distantPast
+    /// Never signed in here.
+    var isPlaceholder: Bool { needsLogin && reading == nil && organization == nil && accountID == nil }
 }
 
 public struct AccountError: LocalizedError, Equatable {

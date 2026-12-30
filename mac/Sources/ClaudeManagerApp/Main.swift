@@ -9,6 +9,14 @@ enum Main {
             let done = DispatchSemaphore(value: 0)
             Task.detached { await Report.print(); done.signal() }
             done.wait()
+        } else if let flag = CommandLine.arguments.firstIndex(of: "--add-claude") {
+            let emails = Array(CommandLine.arguments.dropFirst(flag + 1)), done = DispatchSemaphore(value: 0)
+            Task.detached {
+                do { try await AccountCenter().addPlaceholders(.claude, emails: emails) }
+                catch { print(error.localizedDescription) }
+                done.signal()
+            }
+            done.wait()
         } else if let flag = CommandLine.arguments.firstIndex(of: "--snapshot"), CommandLine.arguments.count > flag + 1 {
             let period = CommandLine.arguments.dropFirst(flag + 2).first.flatMap(Period.init(rawValue:))
             MainActor.assumeIsolated { Snapshot.run(to: CommandLine.arguments[flag + 1], period: period) }
@@ -61,7 +69,8 @@ struct MenuBarLabel: View {
     @AppStorage("menuBarPeriod") private var period = "today"
 
     var body: some View {
-        Image(systemName: "chart.bar.fill")
+        Image(systemName: model.pendingUpdate == nil ? "chart.bar.fill" : "arrow.down.circle.fill")
+            .accessibilityLabel(model.pendingUpdate == nil ? "Claude Manager" : "Claude Manager, Claude güncellemesi bekliyor")
         if let reading = model.reading, let period = Period(rawValue: period) {
             Text(Format.tokens(reading.summary.total(period).total))
         }

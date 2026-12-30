@@ -22,6 +22,7 @@ install -m 700 cli/claude-manager ~/.local/bin/claude-manager
 - Son 14 günün hesap renkleriyle grafiği.
 - Profiller: açık mı, hangi hesapta.
 - Her Claude hesabının e-postası, 5 saatlik ve haftalık limitinden kalan yüzde, yenilenmesine kalan süre.
+- Claude güncellemesi beklerken uyarı ve kapatılması gereken profiller. Güncelleme ancak bütün profiller kapanınca kurulur, o zamana kadar boşta kalan pencereler kendini kapatır.
 - Codex hesaplarının limitleri, OpenRouter ve DeepSeek bakiyeleri.
 
 Hesaplar e-postayla görünür. Satıra sağ tıklayıp ad verebilirsin, e-posta altında kalır.
@@ -69,6 +70,7 @@ Uygulama kendisi yalnızca OpenRouter ve DeepSeek'e bağlanır, o da API anahtar
 ./script/test.sh                                   # testler
 .build/release/ClaudeManager --json                # panelin toplamları
 .build/release/ClaudeManager --snapshot a.png week # panelin görüntüsü
+.build/release/ClaudeManager --add-claude a@b.com  # hesabı girişsiz listeye ekler, uygulama kapalıyken
 ```
 
 Limit hızı hesabı [OpenUsage](https://github.com/robinebers/openusage) projesinden alındı, bkz. [THIRD_PARTY.md](THIRD_PARTY.md).

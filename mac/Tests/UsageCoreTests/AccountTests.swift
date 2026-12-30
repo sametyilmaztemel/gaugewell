@@ -222,3 +222,36 @@ private struct FakeTools {
         }
     }
 }
+
+@Test func placeholderBecomesTheRealAccount() async throws {
+    let tools = try FakeTools(); defer { tools.remove() }
+    let center = tools.center()
+    try await center.addPlaceholders(.claude, emails: ["one@example.com", "One@example.com", "two@example.com", "bozuk"])
+    #expect(await center.list().map(\.name) == ["one@example.com", "two@example.com"])
+    #expect(await center.refresh(force: true).allSatisfy { $0.needsLogin })
+    try tools.set("next", "one@example.com")
+    _ = try await center.signIn(.claude, email: "one@example.com")
+    let list = await center.list()
+    #expect(list.count == 2)
+    #expect(list.first { $0.name == "one@example.com" }?.reading != nil)
+}
+
+@Test func onlyANewerDownloadedClaudeCounts() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("cm-upd-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    func bundle(_ path: String, _ version: String) throws {
+        let folder = root.appendingPathComponent(path + "/Contents")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleShortVersionString": version], format: .xml, options: 0)
+            .write(to: folder.appendingPathComponent("Info.plist"))
+    }
+    func pending() -> String? { PendingUpdate.version(cache: root.path + "/cache", app: root.path + "/Claude.app") }
+    try bundle("Claude.app", "20.3155.2")
+    #expect(pending() == nil)
+    try bundle("cache/update.a/Claude.app", "20.3155.2")
+    #expect(pending() == nil)
+    try bundle("cache/update.b/Claude.app", "20.10192.1")
+    #expect(pending() == "20.10192.1")
+    try bundle("Claude.app", "20.10192.1")
+    #expect(pending() == nil)
+}

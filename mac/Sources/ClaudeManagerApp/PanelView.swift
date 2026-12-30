@@ -28,6 +28,7 @@ struct PanelView: View {
 
     @ViewBuilder private var content: some View {
         if let reading = model.reading {
+            if let version = model.pendingUpdate { UpdateNotice(version: version, running: reading.profiles.filter(\.isRunning)) }
             header(reading)
             Picker("Dönem", selection: $period) {
                 ForEach(Period.allCases) { Text($0.title).tag($0) }
@@ -128,9 +129,9 @@ struct AccountRow: View {
     @ViewBuilder private var limits: some View {
         let linked = model.linkedClaude(account)
         VStack(alignment: .leading, spacing: 4) {
+            if let reading = model.desktopLimits(account) { ReadingView(reading: reading) }
             ForEach(linked) { LinkedLimitsView(account: $0, showsPlan: linked.count > 1) }
             if linked.isEmpty {
-                if let reading = model.desktopLimits(account) { ReadingView(reading: reading) }
                 Button("Canlı limit için giriş yap…") { model.signIn(.claude, email: account.contains("@") ? account : nil) }
                     .buttonStyle(.link).font(.caption).disabled(model.pendingLogin != nil)
             }
@@ -358,6 +359,24 @@ struct ProvidersView: View {
             if await model.addKey(kind, key: key) { key = ""; keyKind = nil }
             isChecking = false
         }
+    }
+}
+
+struct UpdateNotice: View {
+    let version: String
+    let running: [Profile]
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "arrow.down.circle.fill").foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Claude \(version) güncellemesi bekliyor").fontWeight(.medium)
+                Text("Kurulana kadar boşta kalan pencereler kendini kapatabilir. İşin bitince açık olanları Cmd+Q ile kapat: \(running.map(\.label).joined(separator: ", ")).")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .font(.caption).padding(8).frame(maxWidth: .infinity, alignment: .leading)
+        .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
     }
 }
 

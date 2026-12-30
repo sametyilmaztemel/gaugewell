@@ -73,7 +73,9 @@ public actor AccountCenter {
 
     /// One email can have several plans, and a Codex account may not report an email at all.
     private static func isSame(_ account: LinkedAccount, _ identity: Identity) -> Bool {
-        guard account.name == identity.name, account.organization == identity.organization else { return false }
+        guard account.name == identity.name else { return false }
+        if account.isPlaceholder { return true }
+        guard account.organization == identity.organization else { return false }
         return account.kind != .codex || (identity.name.contains("@") && account.reading?.plan == identity.plan)
     }
 
@@ -94,6 +96,15 @@ public actor AccountCenter {
         store(linked)
         try save()
         return linked
+    }
+
+    /// Lists accounts known by email only. They turn into real ones on their first sign-in.
+    public func addPlaceholders(_ kind: ProviderKind, emails: [String]) throws {
+        try writable()
+        for email in emails.compactMap(TranscriptParser.address) where !accounts.contains(where: { $0.kind == kind && $0.name == email }) {
+            accounts.append(LinkedAccount(id: UUID().uuidString.lowercased(), kind: kind, name: email, error: "Giriş gerekiyor", needsLogin: true))
+        }
+        try save()
     }
 
     public func signOut(_ id: String) throws {
