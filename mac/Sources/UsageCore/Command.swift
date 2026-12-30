@@ -4,20 +4,41 @@ public enum Command {
     public struct Result: Sendable { public var status: Int32; public var output: String }
 
     /// Blocks the calling thread, so call it away from the main thread.
-    public static func run(_ path: String, _ arguments: [String], timeout: TimeInterval, mergesErrors: Bool = true) -> Result? {
-        let process = Process(), pipe = Pipe()
+    public static func run(_ path: String, _ arguments: [String], timeout: TimeInterval) -> Result? {
+        let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = arguments
+        return run(process, timeout: timeout)
+    }
+
+    static func run(_ process: Process, timeout: TimeInterval, mergesErrors: Bool = true, started: ((Process) -> Void)? = nil) -> Result? {
+        let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = mergesErrors ? pipe : FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
         guard (try? process.run()) != nil else { return nil }
-        let timer = DispatchWorkItem { if process.isRunning { process.terminate() } }
+        started?(process)
+        let timer = DispatchWorkItem { process.stop() }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timer)
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        defer { timer.cancel() }
+        // A child of the tool can hold the pipe open after the tool is gone, so the read has a limit of its own.
+        let output = Output(), done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async { output.data = pipe.fileHandleForReading.readDataToEndOfFile(); done.signal() }
+        guard done.wait(timeout: .now() + timeout + 5) == .success else { return nil }
         process.waitUntilExit()
-        timer.cancel()
-        return Result(status: process.terminationStatus, output: String(decoding: data, as: UTF8.self))
+        return Result(status: process.terminationStatus, output: String(decoding: output.data, as: UTF8.self))
+    }
+
+    /// Written before the semaphore is signalled and read only after it.
+    private final class Output: @unchecked Sendable { var data = Data() }
+}
+
+extension Process {
+    /// Asks the process to end, and ends it when it has not after two seconds.
+    func stop() {
+        guard isRunning else { return }
+        terminate()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { if self.isRunning { kill(self.processIdentifier, SIGKILL) } }
     }
 }
 

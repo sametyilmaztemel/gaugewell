@@ -182,34 +182,7 @@ private func context(_ email: String, session: String) -> String {
     #expect(accounts?.mapValues(\.messages) == ["one@example.com": 1, Summary.unknown: 1])
 }
 
-private let openUsageJSON = #"{"schema":"openusage.limits.v2","providers":{"claude@1":{"displayName":"Claude · One@example.com","plan":"Team","stale":true,"fetchedAt":"2026-12-16T05:54:13.000Z","resources":{"session":{"unit":"percent","used":3,"limit":100,"windowSeconds":18000},"weekly":{"unit":"percent","used":67,"limit":100,"resetsAt":"2026-12-18T15:00:00.000Z","windowSeconds":604800}}},"openrouter@2":{"displayName":"OpenRouter","stale":false,"fetchedAt":"2026-12-16T05:54:13.000Z","resources":{"balance":{"kind":"balance","unit":"usd","available":4.5},"extraUsage":{"unit":"usd","used":2}}}}}"#
 private func at(_ stamp: String) -> Date { Date(timeIntervalSince1970: TimeInterval(TranscriptParser.epoch(stamp)!)) }
-
-@Test func openUsageReadsEveryProviderAndDropsWindowsThatHaveReset() throws {
-    let late = OpenUsage.parse(Data(openUsageJSON.utf8), now: at("2026-12-30T00:00:00.000Z"))
-    #expect(late.first { $0.kind == "claude" }?.resources.isEmpty == true)
-    let live = OpenUsage.parse(Data(openUsageJSON.utf8), now: at("2026-12-17T00:00:00.000Z"))
-    let claude = try #require(live.first { $0.kind == "claude" })
-    #expect(claude.email == "one@example.com" && claude.window("weekly")?.remaining == 33 && claude.window("session") == nil)
-    #expect(live.first { $0.kind == "openrouter" }?.resources.map(\.value) == [.amount(left: 4.5, of: nil, unit: "usd"), .spent(2, unit: "usd")])
-}
-
-@Test func currentOpenUsageReadingBeatsClaudeSample() {
-    let now = at("2026-12-17T00:00:00.000Z")
-    var providers = OpenUsage.parse(Data(openUsageJSON.utf8), now: now)
-    let profile = Profile(id: 1, folder: "/x", currentAccount: "one@example.com", limits: LimitSample(time: at("2026-12-16T23:00:00.000Z"), session: 10, weekly: 70))
-    let find = { AccountLimits.find(account: "one@example.com", profiles: [profile], providers: providers, now: now) }
-    // Stale: the newer sample wins and keeps the known reset time.
-    #expect(find().map(\.weekly) == [UsageWindow(used: 70, resetsAt: at("2026-12-18T15:00:00.000Z"), duration: 604_800)])
-    #expect(find().first?.session?.remaining == 90)
-    for i in providers.indices { providers[i].isStale = false }
-    #expect(find().map(\.weekly?.used) == [67])
-    // A second plan under the same email stays separate.
-    var second = providers.first { $0.kind == "claude" }!
-    second.id = "claude@2"
-    providers.append(second)
-    #expect(find().map(\.id) == ["claude@1", "claude@2"])
-}
 
 @Test func limitsFromBeforeAnAccountChangeAreDropped() {
     var ledger = Ledger()

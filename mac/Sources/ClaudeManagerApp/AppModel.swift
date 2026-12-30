@@ -5,7 +5,12 @@ import UsageCore
 @MainActor @Observable
 final class AppModel {
     private(set) var reading: Reading?
-    private(set) var providers: [ProviderAccount] = []
+    private(set) var linked: [LinkedAccount] = []
+    /// The sign-in that waits for the browser.
+    private(set) var pendingLogin: ProviderKind?
+    private(set) var accountProblem: String?
+    /// Stays until the next sign-in: the panel is closed while the browser is in front.
+    private(set) var loginNotice: String?
     private(set) var isScanning = false
     var notice: String? {
         didSet {
@@ -22,6 +27,8 @@ final class AppModel {
     }
 
     @ObservationIgnored private let engine = UsageEngine()
+    @ObservationIgnored private let center = AccountCenter()
+    @ObservationIgnored private var isReadingLimits = false
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var noticeTimer: Task<Void, Never>?
 
@@ -35,19 +42,19 @@ final class AppModel {
         self.timer = timer
     }
 
-    func refresh() {
+    func refresh(limits force: Bool = false) {
+        readLimits(force: force)
         guard !isScanning else { return }
         isScanning = true
         Task {
-            var reading = await engine.scan()
+            let known = linked.filter { $0.kind == .claude }
+            let emails = Dictionary(known.compactMap { account in account.accountID.map { ($0, account.name) } }) { first, _ in first }
+            var reading = await engine.scan(emails: emails)
             let profiles = reading.profiles
-            let (running, providers) = await Task.detached {
-                (ManagerCommand.running(profiles), OpenUsage.read())
-            }.value
+            let running = await Task.detached { ManagerCommand.running(profiles) }.value
             for index in reading.profiles.indices { reading.profiles[index].isRunning = running.contains(reading.profiles[index].id) }
             self.reading = reading
             moveNames(reading.emails)
-            self.providers = providers
             isScanning = false
         }
     }
@@ -75,7 +82,7 @@ final class AppModel {
         guard let reading else { return [] }
         var ids = Set((reading.summary.accounts[.all] ?? [:]).keys)
         ids.formUnion(reading.profiles.compactMap(\.currentAccount))
-        ids.formUnion(providers.filter { $0.kind == "claude" }.compactMap(\.email))
+        ids.formUnion(linked.filter { $0.kind == .claude }.map(\.name))
         ids.remove(Summary.unknown)
         let sorted = ids.sorted()
         return reading.summary.accounts[.all]?[Summary.unknown] == nil ? sorted : sorted + [Summary.unknown]
@@ -86,33 +93,63 @@ final class AppModel {
         account.contains("@") && name(account) != account ? account : nil
     }
 
-    func limits(_ account: String) -> [AccountLimits] {
-        AccountLimits.find(account: account, profiles: reading?.profiles ?? [], providers: providers)
+    /// The same email can have a personal plan and a team seat, so there can be more than one.
+    func linkedClaude(_ account: String) -> [LinkedAccount] {
+        linked.filter { $0.kind == .claude && $0.name == account }
     }
 
-    /// Claude accounts have their own rows, unless a custom name in OpenUsage hides the email.
-    var otherProviders: [ProviderAccount] {
-        providers.filter { $0.kind != "claude" || $0.email == nil }
+    /// Claude Desktop's own rare record, for accounts that are not signed in here.
+    func desktopLimits(_ account: String) -> LimitReading? {
+        guard linkedClaude(account).isEmpty else { return nil }
+        return reading?.profiles.filter { $0.currentAccount == account }.compactMap { $0.limits?.reading }.max { $0.readAt < $1.readAt }
     }
 
-    /// Claude accounts whose limits are missing or old because OpenUsage is not reading them.
-    var accountsWithoutLiveLimits: Int {
-        let live = providers.filter { $0.kind == "claude" && !$0.isStale }
-        let missing = accounts.filter { account in account != Summary.unknown && !live.contains { $0.email == account } }
-        // A custom name in OpenUsage hides the email, but that account does have live limits.
-        return max(missing.count - live.filter { $0.email == nil }.count, 0)
-    }
+    var otherAccounts: [LinkedAccount] { linked.filter { $0.kind != .claude } }
 
-    func openOpenUsage() {
-        guard OpenUsage.isInstalled else {
-            if let page = URL(string: "https://github.com/robinebers/openusage/releases/latest") { NSWorkspace.shared.open(page) }
-            return
+    private func readLimits(force: Bool) {
+        guard !isReadingLimits, pendingLogin == nil else { return }
+        isReadingLimits = true
+        Task {
+            linked = await center.list()
+            accountProblem = await center.problem()
+            linked = await center.refresh(force: force)
+            isReadingLimits = false
         }
-        NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: OpenUsage.app), configuration: .init()) { _, error in
-            guard let message = error?.localizedDescription else { return }
-            Task { @MainActor in self.notice = "OpenUsage açılamadı: \(message)" }
+    }
+
+    func signIn(_ kind: ProviderKind, email: String? = nil) {
+        guard pendingLogin == nil else { return }
+        pendingLogin = kind
+        loginNotice = nil
+        center.prepareSignIn()
+        Task {
+            do {
+                let account = try await center.signIn(kind, email: email)
+                loginNotice = email != nil && account.name != email ? "Tarayıcıda \(account.name) açıktı, o hesap eklendi." : "\(account.name) eklendi."
+            } catch { loginNotice = error.localizedDescription }
+            linked = await center.list()
+            pendingLogin = nil
+            refresh()
         }
-        notice = "OpenUsage menü çubuğunda. Hesapları oradan ekle ya da yeniden giriş yap, limitler burada görünür."
+    }
+
+    func cancelSignIn() { center.cancelSignIn() }
+
+    /// Returns whether the key was accepted.
+    func addKey(_ kind: ProviderKind, key: String) async -> Bool {
+        do {
+            let account = try await center.addKey(kind, key: key)
+            notice = "\(account.name) eklendi."
+            linked = await center.list()
+            return true
+        } catch { notice = error.localizedDescription; return false }
+    }
+
+    func signOut(_ account: LinkedAccount) {
+        Task {
+            do { try await center.signOut(account.id) } catch { notice = error.localizedDescription }
+            linked = await center.list()
+        }
     }
 
     func open(_ profile: Profile) {

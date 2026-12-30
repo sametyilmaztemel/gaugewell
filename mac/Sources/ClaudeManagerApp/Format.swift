@@ -32,22 +32,9 @@ enum Format {
         return minutes >= 60 ? "\(minutes / 60) sa" : "\(minutes) dk"
     }
 
-    static func amount(_ value: Double, _ unit: String) -> String {
-        if unit.count == 3, Locale.commonISOCurrencyCodes.contains(unit.uppercased()) {
-            return value.formatted(.currency(code: unit.uppercased()).locale(locale))
-        }
-        let names = ["credits": "kredi", "requests": "istek", "resets": "sıfırlama", "minutes": "dk", "hours": "sa", "count": "", "searches": "arama"]
-        let name = names[unit] ?? unit
-        return number(value, digits: 2) + (name.isEmpty ? "" : " " + name)
-    }
-
-    /// OpenUsage resource keys. One it adds later shows under its own key.
-    static func resource(_ id: String) -> String {
-        ["session": "5 saat", "daily": "Gün", "weekly": "Hafta", "monthly": "Ay", "credits": "Kredi", "balance": "Bakiye",
-         "extraUsage": "Ek kullanım", "rateLimitResets": "Sıfırlama hakkı", "totalUsage": "Toplam", "keyLimit": "Anahtar",
-         "premiumCredits": "Premium", "requests": "İstek", "webSearches": "Web arama",
-         "geminiSession": "Gemini 5s", "geminiWeekly": "Gemini hf", "nonGeminiSession": "Diğer 5s", "nonGeminiWeekly": "Diğer hf",
-         "argonWeekly": "Argon hf", "sparkWeekly": "Spark hf"][id] ?? id
+    static func amount(_ value: Double, _ currency: String?) -> String {
+        guard let currency else { return number(value, digits: 2) }
+        return value.formatted(.currency(code: currency).locale(locale))
     }
 
     static func model(_ id: String) -> String {

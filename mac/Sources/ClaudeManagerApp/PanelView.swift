@@ -35,9 +35,9 @@ struct PanelView: View {
             .pickerStyle(.segmented).labelsHidden()
             accounts(reading.summary)
             UsageChart(days: reading.summary.days, accounts: model.accounts)
-            ProvidersView(providers: model.otherProviders)
+            ProvidersView()
             ProfilesView(profiles: reading.profiles)
-            ForEach([reading.error, model.notice].compactMap { $0 }, id: \.self) { message in
+            ForEach([reading.error, model.accountProblem, model.loginNotice, model.notice].compactMap { $0 }, id: \.self) { message in
                 Text(message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         } else {
@@ -70,18 +70,10 @@ struct PanelView: View {
                 let tokens = usage[account] ?? Tokens()
                 AccountRow(account: account, tokens: tokens, share: Double(tokens.total) / Double(largest),
                            color: UsageChart.color(index, account: account),
-                           models: summary.models[period]?[account] ?? [:], limits: model.limits(account),
+                           models: summary.models[period]?[account] ?? [:],
                            isExpanded: expanded == account) {
                     expanded = expanded == account ? nil : account
                 }
-            }
-            if model.accountsWithoutLiveLimits > 0 {
-                HStack {
-                    Text("\(model.accountsWithoutLiveLimits) hesabın canlı limiti yok").foregroundStyle(.secondary)
-                    Spacer()
-                    Button(OpenUsage.isInstalled ? "OpenUsage'da giriş yap…" : "OpenUsage'ı indir…") { model.openOpenUsage() }.buttonStyle(.link)
-                }
-                .font(.caption)
             }
         }
     }
@@ -94,7 +86,6 @@ struct AccountRow: View {
     let share: Double
     let color: Color
     let models: [String: Tokens]
-    let limits: [AccountLimits]
     let isExpanded: Bool
     let toggle: () -> Void
     @State private var draft = ""
@@ -129,9 +120,22 @@ struct AccountRow: View {
                 .contextMenu { if account != Summary.unknown { Button("Adını değiştir…", action: rename) } }
             }
             LevelBar(value: share, color: color)
-            ForEach(limits) { LimitsView(limits: $0, showsPlan: limits.count > 1) }
+            if account != Summary.unknown { limits }
             if isExpanded { details }
         }
+    }
+
+    @ViewBuilder private var limits: some View {
+        let linked = model.linkedClaude(account)
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(linked) { LinkedLimitsView(account: $0, showsPlan: linked.count > 1) }
+            if linked.isEmpty {
+                if let reading = model.desktopLimits(account) { ReadingView(reading: reading) }
+                Button("Canlı limit için giriş yap…") { model.signIn(.claude, email: account.contains("@") ? account : nil) }
+                    .buttonStyle(.link).font(.caption).disabled(model.pendingLogin != nil)
+            }
+        }
+        .padding(.leading, 16)
     }
 
     private var details: some View {
@@ -221,20 +225,50 @@ struct UsageChart: View {
     }
 }
 
-struct LimitsView: View {
-    let limits: AccountLimits
-    let showsPlan: Bool
+struct ReadingView: View {
+    let reading: LimitReading
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            if showsPlan, let plan = limits.plan { Text(plan).font(.caption2).foregroundStyle(.secondary) }
-            if let window = limits.session { WindowRow(title: "5 saat", window: window) }
-            if let window = limits.weekly { WindowRow(title: "Hafta", window: window) }
-            // Older than two OpenUsage refreshes: the number may have moved since.
-            if Date().timeIntervalSince(limits.readAt) > 600 {
-                Text("\(Format.ago(limits.readAt)) okundu").font(.caption2).foregroundStyle(.orange)
+            ForEach(reading.current()) { WindowRow(title: $0.title, window: $0.window) }
+            ForEach(reading.amounts) { amount in
+                HStack {
+                    Text(amount.title).foregroundStyle(.secondary)
+                    Spacer()
+                    Text(Format.amount(amount.value, amount.currency)).monospacedDigit()
+                }
+                .font(.caption)
+            }
+            // Older than two reads: the number may have moved since.
+            if !reading.current().isEmpty || !reading.amounts.isEmpty, Date().timeIntervalSince(reading.readAt) > 2 * AccountCenter.interval {
+                Text("\(Format.ago(reading.readAt)) okundu").font(.caption2).foregroundStyle(.orange)
             }
         }
-        .padding(.leading, 16)
+    }
+}
+
+struct LinkedLimitsView: View {
+    @Environment(AppModel.self) private var model
+    let account: LinkedAccount
+    let showsPlan: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if showsPlan { Text([account.organization, account.reading?.plan].compactMap { $0 }.joined(separator: " · ")).font(.caption2).foregroundStyle(.secondary) }
+            if let reading = account.reading { ReadingView(reading: reading) }
+            if let error = account.error {
+                HStack {
+                    Text(error).foregroundStyle(.orange).lineLimit(2)
+                    Spacer()
+                    if account.needsLogin, !account.kind.usesKey {
+                        Button("Giriş yap…") { model.signIn(account.kind, email: account.kind == .claude ? account.name : nil) }
+                            .buttonStyle(.link).disabled(model.pendingLogin != nil)
+                    }
+                }
+                .font(.caption)
+            }
+        }
+        .contentShape(Rectangle())
+        .contextMenu { Button("Çıkış yap") { model.signOut(account) }.disabled(model.pendingLogin != nil) }
     }
 }
 
@@ -266,46 +300,64 @@ struct WindowRow: View {
 
 struct ProvidersView: View {
     @Environment(AppModel.self) private var model
-    let providers: [ProviderAccount]
+    @State private var keyKind: ProviderKind?
+    @State private var key = ""
+    @State private var isChecking = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("Diğer sağlayıcılar").foregroundStyle(.secondary)
                 Spacer()
-                Button(OpenUsage.isInstalled ? "Ekle…" : "OpenUsage'ı indir…") { model.openOpenUsage() }.buttonStyle(.link)
-                    .help("Codex, Cursor, Copilot, OpenCode, OpenRouter ve diğerleri OpenUsage'dan eklenir.")
-            }
-            if providers.isEmpty { Text("Henüz yok").foregroundStyle(.tertiary) }
-            ForEach(providers) { provider in
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text(provider.name).lineLimit(1).truncationMode(.middle)
-                        if let plan = provider.plan { Text(plan).foregroundStyle(.secondary) }
-                        Spacer()
-                        if provider.isStale, let fetched = provider.fetchedAt {
-                            Text("\(Format.ago(fetched)) okundu").foregroundStyle(.orange)
+                Menu("Hesap ekle") {
+                    ForEach(ProviderKind.allCases) { kind in
+                        Button(kind.usesKey ? "\(kind.title) (API anahtarı)" : kind.title) {
+                            if kind.usesKey { key = ""; keyKind = kind } else { model.signIn(kind) }
                         }
                     }
-                    ForEach(provider.resources) { row($0) }
+                }
+                .menuStyle(.borderlessButton).fixedSize().disabled(model.pendingLogin != nil)
+            }
+            if let pending = model.pendingLogin {
+                HStack {
+                    ProgressView().controlSize(.mini)
+                    Text("\(pending.title) girişi tarayıcıda bekleniyor…")
+                    Spacer()
+                    Button("Vazgeç") { model.cancelSignIn() }.buttonStyle(.link)
+                }
+            }
+            if let keyKind { keyField(keyKind) }
+            if model.otherAccounts.isEmpty, keyKind == nil, model.pendingLogin == nil { Text("Henüz yok").foregroundStyle(.tertiary) }
+            ForEach(model.otherAccounts) { account in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(account.name == account.kind.title ? account.name : account.kind.usesKey ? account.name : "\(account.kind.title) · \(account.name)")
+                            .lineLimit(1).truncationMode(.middle)
+                        if let plan = account.reading?.plan { Text(plan).foregroundStyle(.secondary) }
+                    }
+                    LinkedLimitsView(account: account, showsPlan: false)
                 }
             }
         }
         .font(.caption)
     }
 
-    @ViewBuilder private func row(_ resource: ProviderAccount.Resource) -> some View {
-        let title = Format.resource(resource.id)
-        switch resource.value {
-        case .window(let window): WindowRow(title: title, window: window)
-        case .amount(let left, let total, let unit):
-            line(title, Format.amount(left, unit) + (total.map { " / " + Format.amount($0, unit) } ?? "") + " kaldı")
-        case .spent(let amount, let unit): line(title, Format.amount(amount, unit) + " harcandı")
+    private func keyField(_ kind: ProviderKind) -> some View {
+        HStack {
+            SecureField("\(kind.title) API anahtarı", text: $key).textFieldStyle(.roundedBorder).onSubmit { add(kind) }
+            Button("Ekle") { add(kind) }.disabled(key.isEmpty || isChecking || model.pendingLogin != nil)
+            Button("Vazgeç") { key = ""; keyKind = nil }
         }
+        .controlSize(.small)
     }
 
-    private func line(_ title: String, _ value: String) -> some View {
-        HStack { Text(title).foregroundStyle(.secondary); Spacer(); Text(value).monospacedDigit() }
+    private func add(_ kind: ProviderKind) {
+        guard !key.isEmpty, !isChecking, model.pendingLogin == nil else { return }
+        isChecking = true
+        Task {
+            if await model.addKey(kind, key: key) { key = ""; keyKind = nil }
+            isChecking = false
+        }
     }
 }
 
@@ -354,7 +406,7 @@ struct FooterView: View {
                     Text("Yalnızca simge").tag("none")
                 }
                 Toggle("Girişte aç", isOn: Binding(get: { opensAtLogin }, set: setLogin))
-                Button("Yenile") { model.refresh() }
+                Button("Yenile") { model.refresh(limits: true) }
                 Button("SSH ayarlarını eşitle") { model.syncSSH() }.disabled(!ManagerCommand.isInstalled)
                 Divider()
                 Button("Çık") { NSApp.terminate(nil) }

@@ -10,6 +10,13 @@ public struct LimitSample: Equatable, Sendable {
     public var session: Double?
     public var weekly: Double?
     var organization: String?
+
+    public var reading: LimitReading {
+        var windows: [LimitReading.Window] = []
+        if let session { windows.append(.init(id: "session", title: "5 saat", window: UsageWindow(used: session, duration: 5 * 3600))) }
+        if let weekly { windows.append(.init(id: "weekly", title: "Hafta", window: UsageWindow(used: weekly, duration: 7 * 86_400))) }
+        return LimitReading(windows: windows, readAt: time)
+    }
 }
 
 /// One Claude Desktop data folder, numbered the way the `claude-manager` command numbers them.

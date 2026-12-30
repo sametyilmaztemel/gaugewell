@@ -8,7 +8,7 @@ struct Accounts {
     /// Email by account id.
     private(set) var emails: [String: String] = [:]
 
-    init(ledger: Ledger, signedIn: (id: String, email: String)? = nil) {
+    init(ledger: Ledger, proven: [String: String] = [:]) {
         var found: [String: [String: Int]] = [:]
         for (path, record) in ledger.files {
             var counts: [Int32: Int] = [:]
@@ -21,11 +21,11 @@ struct Accounts {
         // One vote per session, so that a single huge session that changed hands cannot decide.
         var votes: [String: [String: Int]] = [:]
         for (session, email) in sessions {
-            // The email of the signed-in account cannot belong to another id: that session was moved.
-            if let owner = ledger.owners[session], signedIn == nil || email != signedIn?.email || owner.account == signedIn?.id { votes[owner.account, default: [:]][email, default: 0] += 1 }
+            // An email already proven for one id cannot belong to another: that session was moved.
+            if let owner = ledger.owners[session], proven[owner.account] == email || !proven.values.contains(email) { votes[owner.account, default: [:]][email, default: 0] += 1 }
         }
         emails = votes.compactMapValues(Self.most)
-        if let signedIn { emails[signedIn.id] = signedIn.email }
+        emails.merge(proven) { _, known in known }
     }
 
     func name(_ account: String) -> String { emails[account] ?? account }

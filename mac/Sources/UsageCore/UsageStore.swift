@@ -41,7 +41,8 @@ public actor UsageEngine {
         URL(fileURLWithPath: home + "/Library/Application Support/ClaudeManager/defter.plist")
     }
 
-    public func scan(now: Date = Date()) -> Reading {
+    /// `emails` names accounts by id, from sign-ins made in this app.
+    public func scan(emails: [String: String] = [:], now: Date = Date()) -> Reading {
         var ledger: Ledger
         do { ledger = try self.ledger ?? Ledger.load(from: ledgerURL) }
         catch {
@@ -74,7 +75,9 @@ public actor UsageEngine {
             catch { failure = "Geçmiş kaydedilemedi: \(error.localizedDescription)" }
         }
         if !FileManager.default.fileExists(atPath: projects) { failure = "Claude kayıtları bulunamadı: \(projects)" }
-        let accounts = Accounts(ledger: ledger, signedIn: ProfileReader.signedIn(settings))
+        var proven = emails
+        if let signedIn = ProfileReader.signedIn(settings) { proven[signedIn.id] = signedIn.email }
+        let accounts = Accounts(ledger: ledger, proven: proven)
         let summary = Summary.make(ledger: ledger, accounts: accounts, now: now)
         for index in profiles.indices { profiles[index].currentAccount = profiles[index].currentAccount.map(accounts.name) }
         self.ledger = ledger

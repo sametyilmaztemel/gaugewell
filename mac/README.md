@@ -22,11 +22,19 @@ install -m 700 cli/claude-manager ~/.local/bin/claude-manager
 - Son 14 günün hesap renkleriyle grafiği.
 - Profiller: açık mı, hangi hesapta.
 - Her Claude hesabının e-postası, 5 saatlik ve haftalık limitinden kalan yüzde, yenilenmesine kalan süre.
-- Codex, Cursor, Copilot, OpenCode, OpenRouter gibi diğer sağlayıcılar. OpenUsage'a eklenen her hesap burada da görünür.
+- Codex hesaplarının limitleri, OpenRouter ve DeepSeek bakiyeleri.
 
 Hesaplar e-postayla görünür. Satıra sağ tıklayıp ad verebilirsin, e-posta altında kalır.
 
-Canlı limitler ve diğer sağlayıcılar için [OpenUsage](https://github.com/robinebers/openusage) kurulu, açık ve hesaplara giriş yapılmış olmalı. Claude hesabının OpenUsage'daki adı e-posta olarak kalmalı, yoksa satırıyla eşleşmez ve "Diğer sağlayıcılar"da görünür. Yoksa Claude'un ara sıra kaydettiği son yüzde, yaşıyla birlikte görünür.
+## Hesap ekleme
+
+| Sağlayıcı | Giriş | Gerekenler |
+|---|---|---|
+| Claude | Tarayıcı, resmî `claude auth login` | Claude uygulaması (içindeki Claude Code kullanılır) |
+| Codex | Tarayıcı, resmî `codex login` | ChatGPT uygulaması (içindeki `codex` kullanılır) |
+| OpenRouter, DeepSeek | API anahtarı | |
+
+Hesap satırındaki "Canlı limit için giriş yap…" ya da "Hesap ekle" menüsünü kullan. Tarayıcıda başka bir hesap açıksa giriş sayfasında hesabı değiştir. Çıkmak için limitlere sağ tıkla. Limitler 5 dakikada bir okunur, okumak token harcamaz. Giriş yapılmamış hesapta Claude uygulamasının ara sıra kaydettiği son yüzde, o limit yenilenene kadar yaşıyla görünür.
 
 ## Sayılar nereden geliyor
 
@@ -38,7 +46,9 @@ Canlı limitler ve diğer sağlayıcılar için [OpenUsage](https://github.com/r
 | Profilin şimdiki hesabı | `<profil>/config.json` içindeki `lastKnownAccountUuid` |
 | Claude Code'un şimdiki hesabının e-postası | `~/.claude.json` içindeki `oauthAccount` |
 | Son bilinen limit | `<profil>/plan-usage-history.json` |
-| Canlı limit, diğer sağlayıcılar | `OpenUsage.app` içindeki `openusage` komutunun önbelleği |
+| Claude limiti | `claude` aracının `get_usage` isteği |
+| Codex limiti | `codex app-server`, `account/rateLimits/read` |
+| Bakiyeler | `openrouter.ai/api/v1/key`, `api.deepseek.com/user/balance` |
 
 - Aynı mesaj birden çok satırda geçer. Mesaj kimliğine göre bir kez sayılır.
 - Bir oturum başka hesaba taşındıysa eski mesajlar eski hesapta kalır.
@@ -49,7 +59,9 @@ Canlı limitler ve diğer sağlayıcılar için [OpenUsage](https://github.com/r
 
 ## Gizlilik
 
-Uygulama ağa çıkmaz. Çerezleri ve Anahtar Zinciri'ni açmaz. `config.json` dosyasında Claude'un giriş önbelleği de durur; dosya bellekte okunur ama yalnızca hesap kimliği alınır. `~/.claude.json` da bellekte okunur, yalnızca hesap kimliği ve e-posta alınır. `~/Library/Application Support/ClaudeManager/defter.plist` dosyasına token sayılarını, zamanı, modeli, oturum ve hesap kimliklerini, hesap e-postalarını, kayıt dosyalarının yollarını yazar. Konuşma metni yazmaz. Claude eski kayıtları silse de bu geçmiş kalır.
+Uygulama kendisi yalnızca OpenRouter ve DeepSeek'e bağlanır, o da API anahtarı eklediysen. Claude ve Codex girişini resmî araçlar yapar. Uygulama her hesap için `~/Library/Application Support/ClaudeManager/hesaplar/` altında ayrı bir klasör verir, araç imzasını denetler ve giriş anahtarını okumaz. Claude kendi anahtarını Anahtar Zinciri'nde, Codex o klasördeki `auth.json` dosyasında tutar. Bu klasörü paylaşma. API anahtarları Anahtar Zinciri'ndedir. `hesaplar.json` dosyasında eklenen hesapların e-postası, hesap kimliği, kuruluşu, planı, son limiti ya da bakiyesi ve son hatası durur, giriş anahtarı durmaz.
+
+Çerezler açılmaz. `config.json` dosyasında Claude'un giriş önbelleği de durur; dosya bellekte okunur ama yalnızca hesap kimliği alınır. `~/.claude.json` da bellekte okunur, yalnızca hesap kimliği ve e-posta alınır. `~/Library/Application Support/ClaudeManager/defter.plist` dosyasına token sayılarını, zamanı, modeli, oturum ve hesap kimliklerini, hesap e-postalarını, kayıt dosyalarının yollarını yazar. Konuşma metni yazmaz. Claude eski kayıtları silse de bu geçmiş kalır.
 
 ## Geliştirme
 

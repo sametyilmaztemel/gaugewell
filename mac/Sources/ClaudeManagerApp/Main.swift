@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        model.cancelSignIn()
         // The first scan holds the engine for a while and has nothing to save yet.
         guard model.reading != nil else { return .terminateNow }
         var replied = false
