@@ -55,23 +55,32 @@ public enum ManagerCommand {
         Command.run("/usr/bin/python3", [path, "sync"], timeout: 30)
     }
 
-    public static func running(_ profiles: [Profile]) -> Set<Int> {
-        guard let list = Command.run("/bin/ps", ["-axww", "-o", "command="], timeout: 5)?.output else { return [] }
-        return running(profiles, processes: list)
+    /// The main process of every open profile.
+    public static func instances(_ profiles: [Profile]) -> [Int: Set<pid_t>] {
+        guard let list = Command.run("/bin/ps", ["-axww", "-o", "pid=,command="], timeout: 5)?.output else { return [:] }
+        return instances(profiles, processes: list)
     }
 
-    static func running(_ profiles: [Profile], processes: String) -> Set<Int> {
-        var found = Set<Int>()
-        for line in processes.split(separator: "\n") where line.hasPrefix(app) {
-            guard let marker = line.range(of: "--user-data-dir=") else {
-                if line == app[...] || line.hasPrefix(app + " ") { found.insert(1) }
-                continue
+    static func instances(_ profiles: [Profile], processes: String) -> [Int: Set<pid_t>] {
+        // Longest folder first: "Claude" is a prefix of "Claude-Account2".
+        let profiles = profiles.sorted { $0.folder.count > $1.folder.count }
+        var found: [Int: Set<pid_t>] = [:]
+        for line in processes.split(separator: "\n") {
+            let parts = line.drop { $0 == " " }.split(separator: " ", maxSplits: 1)
+            guard parts.count == 2, let pid = pid_t(parts[0]), parts[1] == app[...] || parts[1].hasPrefix(app + " ") else { continue }
+            guard let marker = parts[1].range(of: "--user-data-dir=") else { found[1, default: []].insert(pid); continue }
+            let folder = parts[1][marker.upperBound...]
+            if let match = profiles.first(where: { folder == $0.folder[...] || folder.hasPrefix($0.folder + " ") }) {
+                found[match.id, default: []].insert(pid)
             }
-            let rest = line[marker.upperBound...]
-            // Longest folder first: "Claude" is a prefix of "Claude-Account2".
-            if let match = profiles.sorted(by: { $0.folder.count > $1.folder.count })
-                .first(where: { rest == $0.folder[...] || rest.hasPrefix($0.folder + " ") }) { found.insert(match.id) }
         }
         return found
+    }
+
+    /// Claude notes its own version and process in the profile. A note left by an earlier process does not count.
+    public static func runningVersion(_ profile: Profile, pids: Set<pid_t>) -> String? {
+        guard let note = ProfileReader.object(profile.folder + "/mark-updaterRunningInstance"),
+              let pid = (note["pid"] as? NSNumber)?.int32Value, pids.contains(pid) else { return nil }
+        return note["appVersion"] as? String
     }
 }

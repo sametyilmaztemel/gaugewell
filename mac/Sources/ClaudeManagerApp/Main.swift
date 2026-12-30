@@ -50,6 +50,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Closed Claude profiles would never come back.
+        guard model.desktopStage == nil else {
+            model.notice = "Claude profilleri yeniden açılınca çıkabilirsin."
+            return .terminateCancel
+        }
         model.cancelSignIn()
         // The first scan holds the engine for a while and has nothing to save yet.
         guard model.reading != nil else { return .terminateNow }

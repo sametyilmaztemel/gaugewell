@@ -32,7 +32,7 @@ struct PanelView: View {
 
     @ViewBuilder private var content: some View {
         if let reading = model.reading {
-            if let version = model.pendingUpdate { UpdateNotice(version: version, running: reading.profiles.filter(\.isRunning)) }
+            if let version = model.pendingUpdate { UpdateNotice(version: version) }
             if showsSettings { SettingsView() } else { usage(reading) }
             ForEach([reading.error, model.accountProblem, model.loginNotice, model.notice].compactMap { $0 }, id: \.self) { message in
                 Text(message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -53,7 +53,8 @@ struct PanelView: View {
         if showsChart { UsageChart(days: model.summary.days, accounts: model.accounts) }
         // A sign-in in progress has its cancel button here.
         if showsProviders || model.pendingLogin != nil { ProvidersView() }
-        if showsProfiles { ProfilesView(profiles: reading.profiles) }
+        // The update notice points to this section.
+        if showsProfiles || model.pendingUpdate != nil || model.desktopStage != nil || model.versionNotice != nil { ProfilesView(profiles: reading.profiles) }
     }
 
     private var header: some View {
@@ -391,14 +392,13 @@ struct ProvidersView: View {
 
 struct UpdateNotice: View {
     let version: String
-    let running: [Profile]
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "arrow.down.circle.fill").foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Claude \(version) güncellemesi bekliyor").fontWeight(.medium)
-                Text("Kurulana kadar boşta kalan pencereler kendini kapatabilir. İşin bitince açık olanları Cmd+Q ile kapat: \(running.map(\.label).joined(separator: ", ")).")
+                Text("Claude \(version) güncellemesi hazır").fontWeight(.medium)
+                Text("Kurulana kadar boşta kalan pencereler kendini kapatabilir. Aşağıdaki Profiller bölümünden güncelle.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -408,30 +408,83 @@ struct UpdateNotice: View {
 }
 
 struct ProfilesView: View {
+    private enum Action { case close, update }
+    private struct Request { var profile: Int; var action: Action }
+
     @Environment(AppModel.self) private var model
     let profiles: [Profile]
+    @State private var request: Request?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Profiller").font(.caption).foregroundStyle(.secondary)
-            ForEach(profiles) { profile in
-                HStack {
-                    Circle().fill(profile.isRunning ? Color.green : Color.secondary.opacity(0.3)).frame(width: 6, height: 6)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(profile.label)
-                        Text(subtitle(profile)).font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                    }
+            HStack {
+                Text("Profiller").foregroundStyle(.secondary)
+                Spacer()
+                Button(model.isCheckingVersion ? "Denetleniyor…" : "Güncellemeyi denetle") { model.checkVersion() }
+                    .buttonStyle(.link).disabled(model.isCheckingVersion || model.desktopStage != nil)
+            }
+            .font(.caption)
+            if let stage = model.desktopStage {
+                HStack { ProgressView().controlSize(.mini); Text(stage) }.font(.caption)
+            } else if let notice = model.versionNotice {
+                HStack(alignment: .top) {
+                    Text(notice).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Button("Aç") { model.open(profile) }
-                        .controlSize(.small).disabled(profile.isRunning || !ManagerCommand.isInstalled)
-                        .help(profile.isRunning ? "Zaten açık" : "claude-manager open \(profile.id)")
+                    Button { model.dismissVersionNotice() } label: { Image(systemName: "xmark") }.buttonStyle(.borderless).accessibilityLabel("Kapat")
                 }
+                .font(.caption)
+            }
+            ForEach(profiles) { profile in
+                row(profile)
+                if let request, request.profile == profile.id, profile.isRunning, model.desktopStage == nil { confirmation(profile, request.action) }
             }
         }
     }
 
-    private func subtitle(_ profile: Profile) -> String {
-        profile.currentAccount.map(model.name) ?? "Giriş yapılmamış"
+    private func row(_ profile: Profile) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(profile.isRunning ? Color.green : Color.secondary.opacity(0.3)).frame(width: 6, height: 6)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(profile.label)
+                Text(profile.currentAccount.map(model.name) ?? "Giriş yapılmamış").foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    .font(.caption2)
+                if let version = profile.runningVersion {
+                    Text(canUpdate(profile) ? "\(version) · güncelleme var" : version)
+                        .font(.caption2).foregroundStyle(canUpdate(profile) ? AnyShapeStyle(.orange) : AnyShapeStyle(.tertiary))
+                }
+            }
+            Spacer()
+            Group {
+                if canUpdate(profile) { Button("Güncelle") { request = Request(profile: profile.id, action: .update) } }
+                if profile.isRunning { Button("Kapat") { request = Request(profile: profile.id, action: .close) } }
+                else { Button("Aç") { model.open(profile) }.disabled(!ManagerCommand.isInstalled) }
+            }
+            .controlSize(.small).disabled(model.desktopStage != nil)
+        }
+    }
+
+    private func canUpdate(_ profile: Profile) -> Bool {
+        profile.isRunning && ManagerCommand.isInstalled && (model.pendingUpdate != nil || model.needsRestart(profile))
+    }
+
+    private func confirmation(_ profile: Profile, _ action: Action) -> some View {
+        let updatesAll = action == .update && !model.needsRestart(profile)
+        let open = profiles.filter(\.isRunning).map(\.label).joined(separator: ", ")
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(action == .close ? "\(profile.label) kapatılsın mı?" : updatesAll ? "Claude güncellensin mi?" : "\(profile.label) yeniden açılsın mı?").fontWeight(.medium)
+            Text((updatesAll ? "Bütün profiller aynı uygulamayı kullandığı için hepsi kapanıp yeniden açılır: \(open). " : "") + "O pencerelerde çalışan iş varsa yarıda kalabilir.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button(action == .close ? "Kapat" : "Güncelle") {
+                    request = nil
+                    if action == .close { model.close(profile) } else { model.update(profile) }
+                }
+                Button("Vazgeç") { request = nil }
+            }
+            .controlSize(.small)
+        }
+        .font(.caption).padding(8).frame(maxWidth: .infinity, alignment: .leading)
+        .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
     }
 }
 

@@ -27,6 +27,8 @@ public struct Profile: Identifiable, Equatable, Sendable {
     public var currentAccount: String?
     public var limits: LimitSample?
     public var isRunning = false
+    /// The version its window runs. It stays the old one until the profile is opened again.
+    public var runningVersion: String?
     public var label: String { id == 1 ? "Ana" : "Account\(id)" }
 }
 

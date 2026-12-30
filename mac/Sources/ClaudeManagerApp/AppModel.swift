@@ -24,6 +24,11 @@ final class AppModel {
     private(set) var isScanning = false
     /// The Claude version that waits for every profile to close.
     private(set) var pendingUpdate: String?
+    private(set) var installedVersion: String?
+    /// What the app is doing to the Claude windows right now.
+    private(set) var desktopStage: String?
+    private(set) var isCheckingVersion = false
+    private(set) var versionNotice: String?
     var notice: String? {
         didSet {
             noticeTimer?.cancel()
@@ -73,8 +78,15 @@ final class AppModel {
             remember(linked)
             var reading = await engine.scan(emails: knownEmails)
             let profiles = reading.profiles
-            let (running, update) = await Task.detached { (ManagerCommand.running(profiles), PendingUpdate.version()) }.value
-            for index in reading.profiles.indices { reading.profiles[index].isRunning = running.contains(reading.profiles[index].id) }
+            let (running, update, installed) = await Task.detached {
+                (ManagerCommand.instances(profiles), PendingUpdate.version(), PendingUpdate.installed())
+            }.value
+            for index in reading.profiles.indices {
+                let pids = running[reading.profiles[index].id]
+                reading.profiles[index].isRunning = pids != nil
+                reading.profiles[index].runningVersion = pids.flatMap { ManagerCommand.runningVersion(reading.profiles[index], pids: $0) }
+            }
+            installedVersion = installed
             // With every profile closed the update is installing itself.
             pendingUpdate = running.isEmpty ? nil : update
             self.reading = reading
@@ -238,7 +250,90 @@ final class AppModel {
         }
     }
 
+    /// Whether a new version is installed and this window still runs the old one.
+    func needsRestart(_ profile: Profile) -> Bool {
+        guard let running = profile.runningVersion, let installedVersion else { return false }
+        return running.compare(installedVersion, options: .numeric) == .orderedAscending
+    }
+
+    func close(_ profile: Profile) {
+        control("\(profile.label) kapatılıyor…") { desktop, _ in
+            let open = await desktop.close([profile.id])
+            return open.isEmpty ? nil : "\(profile.label) henüz kapanmadı. Penceresinde bir soru bekliyor olabilir."
+        }
+    }
+
+    /// Restarts one profile when that is enough. A downloaded update needs every profile closed.
+    func update(_ profile: Profile) {
+        guard let pendingUpdate, !needsRestart(profile) else {
+            control("\(profile.label) yeniden açılıyor…") { [weak self] desktop, report in
+                await self?.message(desktop.restart(profile.id, report: report), success: "\(profile.label) yeniden başlatıldı.")
+            }
+            return
+        }
+        let agreed = Set((reading?.profiles ?? []).filter(\.isRunning).map(\.id))
+        control("Claude pencereleri kapatılıyor…") { [weak self] desktop, report in
+            await self?.message(desktop.update(to: pendingUpdate, agreed: agreed, report: report), success: "Claude \(pendingUpdate) kuruldu.")
+        }
+    }
+
+    private func control(_ start: String, _ action: @escaping @Sendable (DesktopControl, @escaping @Sendable (DesktopControl.Stage) async -> Void) async -> String?) {
+        guard desktopStage == nil, let reading else { return }
+        desktopStage = start
+        versionNotice = nil
+        let desktop = DesktopControl(profiles: reading.profiles)
+        Task {
+            let result = await Task.detached {
+                await action(desktop) { stage in await self.show(stage) }
+            }.value
+            versionNotice = result
+            desktopStage = nil
+            refresh()
+        }
+    }
+
+    private func show(_ stage: DesktopControl.Stage) {
+        desktopStage = switch stage {
+        case .closing: "Claude kapatılıyor…"
+        case .installing: "Güncelleme kuruluyor…"
+        case .reopening: "Profiller yeniden açılıyor…"
+        }
+    }
+
+    private func message(_ result: DesktopControl.Result, success: String) -> String {
+        func names(_ ids: [Int]) -> String { ids.map { id in id == 1 ? "Ana" : "Account\(id)" }.joined(separator: ", ") }
+        let text = switch result.outcome {
+        case .done: success
+        case .stillOpen(let ids): "\(names(ids)) henüz kapanmadı, güncelleme yapılmadı. Penceresindeki soruyu yanıtlayınca kapanırsa buradan yeniden aç."
+        case .notInstalled: "Güncelleme kurulmadı. Claude onu yeniden indirince tekrar dene."
+        case .changed: "Bu arada başka bir profil açılmış, hiçbir pencere kapatılmadı. Listeye bakıp yeniden dene."
+        }
+        return result.unopened.isEmpty ? text : "\(text) Şunlar kapandı ama açılamadı, elle aç: \(names(result.unopened))."
+    }
+
+    func dismissVersionNotice() { versionNotice = nil }
+
+    func checkVersion() {
+        guard !isCheckingVersion else { return }
+        isCheckingVersion = true
+        versionNotice = nil
+        Task {
+            do {
+                let latest = try await LatestRelease.version()
+                if let installedVersion, latest.compare(installedVersion, options: .numeric) != .orderedDescending { versionNotice = "Claude güncel: \(installedVersion)." }
+                else if let pendingUpdate {
+                    versionNotice = latest.compare(pendingUpdate, options: .numeric) == .orderedDescending
+                        ? "Claude \(latest) çıktı. Şu an \(pendingUpdate) indirilmiş, kurulmayı bekliyor."
+                        : "Claude \(pendingUpdate) indirildi, kurulmayı bekliyor."
+                }
+                else { versionNotice = "Claude \(latest) çıktı. Açık bir profil onu arka planda indirir, hazır olunca burada Güncelle çıkar." }
+            } catch { versionNotice = error.localizedDescription }
+            isCheckingVersion = false
+        }
+    }
+
     func open(_ profile: Profile) {
+        versionNotice = nil
         run("\(profile.label) açılamadı") { ManagerCommand.open(profile.id) }
     }
 

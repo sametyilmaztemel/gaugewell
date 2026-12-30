@@ -130,8 +130,8 @@ private struct Home {
     let base = "/Users/a/Library/Application Support/"
     let profiles = [Profile(id: 1, folder: base + "Claude"), Profile(id: 2, folder: base + "Claude-Account2"), Profile(id: 3, folder: base + "Claude-Account3")]
     let app = "/Applications/Claude.app/Contents/MacOS/Claude"
-    #expect(ManagerCommand.running(profiles, processes: "\(app)\n\(app) --user-data-dir=\(base)Claude-Account2\n/bin/zsh") == [1, 2])
-    #expect(ManagerCommand.running(profiles, processes: "\(app) --user-data-dir=\(base)Claude-Account3 --x") == [3])
+    #expect(ManagerCommand.instances(profiles, processes: "  12 \(app)\n 345 \(app) --user-data-dir=\(base)Claude-Account2\n9 /bin/zsh -c \(app)") == [1: [12], 2: [345]])
+    #expect(ManagerCommand.instances(profiles, processes: "7 \(app) --user-data-dir=\(base)Claude-Account3 --x\n8 \(app)Helper") == [3: [7]])
 }
 
 private func context(_ email: String, session: String) -> String {

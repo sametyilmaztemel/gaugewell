@@ -12,6 +12,8 @@ public enum PendingUpdate {
             .max { $0.compare($1, options: .numeric) == .orderedAscending }
     }
 
+    public static func installed(app: String = "/Applications/Claude.app") -> String? { bundleVersion(app) }
+
     /// Reads the file itself: `Bundle` would keep the old version after an update.
     private static func bundleVersion(_ path: String) -> String? {
         guard let data = FileManager.default.contents(atPath: path + "/Contents/Info.plist"),

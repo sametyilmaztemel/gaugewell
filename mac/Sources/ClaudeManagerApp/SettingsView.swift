@@ -30,7 +30,7 @@ struct SettingsView: View {
                 HStack {
                     Button("SSH ayarlarını eşitle") { model.syncSSH() }.disabled(!ManagerCommand.isInstalled)
                     Spacer()
-                    Button("Claude Manager'dan çık") { NSApp.terminate(nil) }
+                    Button("Claude Manager'dan çık") { NSApp.terminate(nil) }.disabled(model.desktopStage != nil)
                 }
             }
         }

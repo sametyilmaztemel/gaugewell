@@ -20,9 +20,9 @@ install -m 700 cli/claude-manager ~/.local/bin/claude-manager
 
 - Bugün, 7 gün, 30 gün ve tüm kayıtlar için hesap başına token. Satıra tıklayınca girdi, çıktı, önbellek ve model dökümü açılır.
 - Son 14 günün hesap renkleriyle grafiği.
-- Profiller: açık mı, hangi hesapta.
+- Profiller: hangi hesapta, hangi sürümde, açık mı. Aç, Kapat ve Güncelle düğmeleri. Güncelle, açık profillerin hepsini kapatır, kurulumu bekler ve yeniden açar. Hiçbiri zorla kapatılmaz.
 - Her Claude hesabının e-postası, 5 saatlik ve haftalık limitinden kalan yüzde, yenilenmesine kalan süre.
-- Claude güncellemesi beklerken uyarı ve kapatılması gereken profiller. Güncelleme ancak bütün profiller kapanınca kurulur, o zamana kadar boşta kalan pencereler kendini kapatır.
+- Claude güncellemesi beklerken uyarı. Güncelleme ancak bütün profiller kapanınca kurulur, o zamana kadar boşta kalan pencereler kendini kapatır.
 - Codex hesaplarının limitleri, OpenRouter ve DeepSeek bakiyeleri.
 
 Hesaplar e-postayla görünür. Satıra sağ tıklayıp ad verebilirsin, e-posta altında kalır.
@@ -60,7 +60,7 @@ Hesap satırındaki "Canlı limit için giriş yap…" ya da "Hesap ekle" menüs
 
 ## Gizlilik
 
-Uygulama kendisi yalnızca OpenRouter ve DeepSeek'e bağlanır, o da API anahtarı eklediysen. Claude ve Codex girişini resmî araçlar yapar. Uygulama her hesap için `~/Library/Application Support/ClaudeManager/hesaplar/` altında ayrı bir klasör verir, araç imzasını denetler ve giriş anahtarını okumaz. Claude kendi anahtarını Anahtar Zinciri'nde, Codex o klasördeki `auth.json` dosyasında tutar. Bu klasörü paylaşma. API anahtarları Anahtar Zinciri'ndedir. `hesaplar.json` dosyasında eklenen hesapların e-postası, hesap kimliği, kuruluşu, planı, son limiti ya da bakiyesi ve son hatası durur, giriş anahtarı durmaz.
+Uygulama kendisi yalnızca OpenRouter ve DeepSeek'e bağlanır, o da API anahtarı eklediysen. "Güncellemeyi denetle"ye basınca `downloads.claude.ai` adresinden son sürüm numarasını okur. Claude ve Codex girişini resmî araçlar yapar. Uygulama her hesap için `~/Library/Application Support/ClaudeManager/hesaplar/` altında ayrı bir klasör verir, araç imzasını denetler ve giriş anahtarını okumaz. Claude kendi anahtarını Anahtar Zinciri'nde, Codex o klasördeki `auth.json` dosyasında tutar. Bu klasörü paylaşma. API anahtarları Anahtar Zinciri'ndedir. `hesaplar.json` dosyasında eklenen hesapların e-postası, hesap kimliği, kuruluşu, planı, son limiti ya da bakiyesi ve son hatası durur, giriş anahtarı durmaz.
 
 Çerezler açılmaz. `config.json` dosyasında Claude'un giriş önbelleği de durur; dosya bellekte okunur ama yalnızca hesap kimliği alınır. `~/.claude.json` da bellekte okunur, yalnızca hesap kimliği ve e-posta alınır. `~/Library/Application Support/ClaudeManager/defter.plist` dosyasına token sayılarını, zamanı, modeli, oturum ve hesap kimliklerini, hesap e-postalarını, kayıt dosyalarının yollarını yazar. Konuşma metni yazmaz. Claude eski kayıtları silse de bu geçmiş kalır.
 
