@@ -48,7 +48,7 @@ private struct FakeTools {
     let account = try await tools.center().signIn(.claude, email: "one@example.com")
     #expect(account.name == "one@example.com" && account.organization == "Org" && account.error == nil)
     #expect(account.reading?.plan == "Team")
-    #expect(account.reading?.windows.map(\.title) == ["5 saat", "Hafta"])
+    #expect(account.reading?.windows.map(\.title) == ["5 hours", "Week"])
     #expect(account.reading?.windows.first?.window.remaining == 87.5)
     #expect(account.reading?.windows.first?.window.resetsAt == Date(timeIntervalSince1970: 1_893_456_000))
     #expect(await tools.center().list().map(\.name) == ["one@example.com"])
@@ -58,7 +58,7 @@ private struct FakeTools {
 @Test func failedSignInLeavesNothingBehind() async throws {
     let tools = try FakeTools(); defer { tools.remove() }
     let center = tools.center()
-    await #expect(throws: AccountError(message: "Giriş tamamlanmadı")) { try await center.signIn(.claude) }
+    await #expect(throws: AccountError(message: "Sign-in was not completed")) { try await center.signIn(.claude) }
     #expect(await center.list().isEmpty)
     #expect(tools.folders.isEmpty)
 }
@@ -69,7 +69,7 @@ private struct FakeTools {
     let center = tools.center()
     let start = Date()
     Task.detached { try? await Task.sleep(for: .milliseconds(500)); center.cancelSignIn() }
-    await #expect(throws: AccountError(message: "Giriş iptal edildi")) { try await center.signIn(.claude) }
+    await #expect(throws: AccountError(message: "Sign-in cancelled")) { try await center.signIn(.claude) }
     #expect(Date().timeIntervalSince(start) < 10)
     #expect(tools.folders.isEmpty)
 }
@@ -95,7 +95,7 @@ private struct FakeTools {
     try tools.set("broken", "")
     let later = Date().addingTimeInterval(400)
     let failed = try #require(await center.refresh(now: later).first)
-    #expect(failed.reading?.windows.count == 2 && failed.error == "Limit okunamadı" && !failed.needsLogin)
+    #expect(failed.reading?.windows.count == 2 && failed.error == "Could not read the limits" && !failed.needsLogin)
     #expect(failed.nextRead.timeIntervalSince(later) == 600)
     tools.clear("broken")
     #expect(await center.refresh(now: later.addingTimeInterval(60)).first?.error != nil)
@@ -126,7 +126,7 @@ private struct FakeTools {
     let center = tools.center()
     center.prepareSignIn()
     center.cancelSignIn()
-    await #expect(throws: AccountError(message: "Giriş iptal edildi")) { try await center.signIn(.claude) }
+    await #expect(throws: AccountError(message: "Sign-in cancelled")) { try await center.signIn(.claude) }
     center.prepareSignIn()
     #expect(try await center.signIn(.claude).name == "one@example.com")
 }
@@ -169,7 +169,7 @@ private struct FakeTools {
     try tools.set("next", "ignored")
     let account = try await tools.center().signIn(.codex)
     #expect(account.name == "c@example.com" && account.reading?.plan == "Plus")
-    #expect(account.reading?.windows.map(\.title) == ["5 saat", "Hafta"])
+    #expect(account.reading?.windows.map(\.title) == ["5 hours", "Week"])
 }
 
 @Test func unreadableAccountListIsNotOverwritten() async throws {
@@ -218,7 +218,7 @@ private struct FakeTools {
         let session = ToolSession(path: path, folder: folder.path, variable: tool.folderVariable)
         for read in tool == .claude ? [{ _ = try ClaudeClient.identity(session) }, { _ = try ClaudeClient.limits(session) }]
             : [{ _ = try CodexClient.identity(session) }, { _ = try CodexClient.limits(session) }] {
-            #expect(throws: AccountError(message: "Giriş gerekiyor", needsLogin: true)) { try read() }
+            #expect(throws: AccountError(message: "Sign-in needed", needsLogin: true)) { try read() }
         }
     }
 }

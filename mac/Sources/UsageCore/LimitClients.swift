@@ -7,13 +7,13 @@ enum ClaudeClient {
     static func identity(_ session: ToolSession) throws -> Identity {
         guard let output = session.run(["auth", "status", "--json"], timeout: 30)?.output,
               let status = (try? JSONSerialization.jsonObject(with: Data(output.utf8))) as? [String: Any] else {
-            throw AccountError(message: "Claude aracı yanıt vermedi")
+            throw AccountError(message: "The Claude tool did not answer")
         }
-        guard status["loggedIn"] as? Bool == true else { throw AccountError(message: "Giriş gerekiyor", needsLogin: true) }
+        guard status["loggedIn"] as? Bool == true else { throw AccountError(message: "Sign-in needed", needsLogin: true) }
         // Claude Code keeps the profile beside its settings. The status command may leave it out.
         let profile = ProfileReader.object(session.folder + "/.claude.json")?["oauthAccount"] as? [String: Any]
         guard let email = ((status["email"] ?? profile?["emailAddress"]) as? String).flatMap(TranscriptParser.address) else {
-            throw AccountError(message: "Claude hesabın e-postasını bildirmedi")
+            throw AccountError(message: "Claude did not report the account's email")
         }
         return Identity(name: email, organization: (status["orgName"] ?? profile?["organizationName"]) as? String,
                         accountID: profile?["accountUuid"] as? String, plan: (status["subscriptionType"] as? String)?.capitalized)
@@ -27,23 +27,23 @@ enum ClaudeClient {
             $0["type"] as? String == "control_response"
         }
         guard let response = answer?["response"] as? [String: Any], response["subtype"] as? String == "success",
-              let body = response["response"] as? [String: Any] else { throw AccountError(message: "Limit okunamadı") }
+              let body = response["response"] as? [String: Any] else { throw AccountError(message: "Could not read the limits") }
         return try parse(body, now: now)
     }
 
     static func parse(_ body: [String: Any], now: Date) throws -> LimitReading {
-        guard body["subscription_type"] is String else { throw AccountError(message: "Giriş gerekiyor", needsLogin: true) }
-        guard let limits = body["rate_limits"] as? [String: Any] else { throw AccountError(message: "Limit şu an okunamıyor") }
+        guard body["subscription_type"] is String else { throw AccountError(message: "Sign-in needed", needsLogin: true) }
+        guard let limits = body["rate_limits"] as? [String: Any] else { throw AccountError(message: "The limits cannot be read right now") }
         var reading = LimitReading(plan: (body["subscription_type"] as? String)?.capitalized, readAt: now)
         func add(_ id: String, _ title: String, _ value: Any?, _ duration: TimeInterval) {
             guard let value = value as? [String: Any], let used = (value["utilization"] as? NSNumber)?.doubleValue else { return }
             reading.windows.append(.init(id: id, title: title, window: UsageWindow(used: used, resetsAt: date(value["resets_at"]), duration: duration)))
         }
         let week: TimeInterval = 7 * 86_400
-        add("five_hour", "5 saat", limits["five_hour"], 5 * 3600)
-        add("seven_day", "Hafta", limits["seven_day"], week)
-        add("seven_day_opus", "Opus hf", limits["seven_day_opus"], week)
-        add("seven_day_sonnet", "Sonnet hf", limits["seven_day_sonnet"], week)
+        add("five_hour", "5 hours", limits["five_hour"], 5 * 3600)
+        add("seven_day", "Week", limits["seven_day"], week)
+        add("seven_day_opus", "Opus week", limits["seven_day_opus"], week)
+        add("seven_day_sonnet", "Sonnet week", limits["seven_day_sonnet"], week)
         for item in limits["model_scoped"] as? [[String: Any]] ?? [] {
             guard let name = item["display_name"] as? String else { continue }
             add("model_" + name, name, item, week)
@@ -53,12 +53,12 @@ enum ClaudeClient {
             for (index, item) in (limits["limits"] as? [[String: Any]] ?? []).enumerated() {
                 guard let used = (item["percent"] as? NSNumber)?.doubleValue, let kind = item["kind"] as? String else { continue }
                 let isSession = kind.contains("session") || kind.contains("five_hour")
-                let title = isSession ? "5 saat" : ["weekly", "weekly_all", "seven_day"].contains(kind) ? "Hafta" : kind.replacingOccurrences(of: "_", with: " ")
+                let title = isSession ? "5 hours" : ["weekly", "weekly_all", "seven_day"].contains(kind) ? "Week" : kind.replacingOccurrences(of: "_", with: " ")
                 reading.windows.append(.init(id: "\(kind)_\(index)", title: title, window: UsageWindow(
                     used: used, resetsAt: date(item["resets_at"]), duration: isSession ? 5 * 3600 : week)))
             }
         }
-        guard !reading.windows.isEmpty else { throw AccountError(message: "Bu hesapta limit bilgisi yok") }
+        guard !reading.windows.isEmpty else { throw AccountError(message: "This account reports no limits") }
         return reading
     }
 
@@ -82,7 +82,7 @@ enum CodexClient {
         if let result = answer?["result"] as? [String: Any] { return result }
         let message = (answer?["error"] as? [String: Any])?["message"] as? String
         let signedOut = isSignedOut(message)
-        throw AccountError(message: signedOut ? "Giriş gerekiyor" : "Codex limiti okunamadı", needsLogin: signedOut)
+        throw AccountError(message: signedOut ? "Sign-in needed" : "Could not read the Codex limits", needsLogin: signedOut)
     }
 
     /// An expired or revoked sign-in is reported as an ordinary error.
@@ -93,7 +93,7 @@ enum CodexClient {
 
     static func identity(_ session: ToolSession) throws -> Identity {
         guard let account = try ask(session, "account/read", [:])["account"] as? [String: Any] else {
-            throw AccountError(message: "Giriş gerekiyor", needsLogin: true)
+            throw AccountError(message: "Sign-in needed", needsLogin: true)
         }
         return Identity(name: (account["email"] as? String)?.lowercased() ?? "Codex", organization: account["workspaceName"] as? String,
                         plan: (account["planType"] as? String)?.capitalized)
@@ -104,7 +104,7 @@ enum CodexClient {
     }
 
     static func parse(_ result: [String: Any], now: Date) throws -> LimitReading {
-        guard let limits = result["rateLimits"] as? [String: Any] else { throw AccountError(message: "Codex limiti okunamadı") }
+        guard let limits = result["rateLimits"] as? [String: Any] else { throw AccountError(message: "Could not read the Codex limits") }
         var reading = LimitReading(plan: (limits["planType"] as? String)?.capitalized, readAt: now)
         for key in ["primary", "secondary"] {
             guard let window = limits[key] as? [String: Any], let used = (window["usedPercent"] as? NSNumber)?.doubleValue else { continue }
@@ -114,19 +114,19 @@ enum CodexClient {
         }
         if let credits = limits["credits"] as? [String: Any], credits["hasCredits"] as? Bool == true,
            let balance = (credits["balance"] as? String).flatMap(Double.init) {
-            reading.amounts.append(.init(id: "credits", title: "Kredi", value: balance, currency: nil))
+            reading.amounts.append(.init(id: "credits", title: "Credits", value: balance, currency: nil))
         }
-        guard !reading.windows.isEmpty || !reading.amounts.isEmpty else { throw AccountError(message: "Bu hesapta limit bilgisi yok") }
+        guard !reading.windows.isEmpty || !reading.amounts.isEmpty else { throw AccountError(message: "This account reports no limits") }
         return reading
     }
 
     private static func title(_ duration: TimeInterval?) -> String {
         guard let duration else { return "Limit" }
         switch duration / 3600 {
-        case ..<24: return "\(Int((duration / 3600).rounded())) saat"
-        case ..<167: return "\(Int((duration / 86_400).rounded())) gün"
-        case ..<169: return "Hafta"
-        default: return "\(Int((duration / 86_400).rounded())) gün"
+        case ..<24: return "\(Int((duration / 3600).rounded())) hours"
+        case ..<167: return "\(Int((duration / 86_400).rounded())) days"
+        case ..<169: return "Week"
+        default: return "\(Int((duration / 86_400).rounded())) days"
         }
     }
 }
@@ -142,11 +142,11 @@ enum KeyClient {
         defer { session.finishTasksAndInvalidate() }
         let data: Data, response: URLResponse
         do { (data, response) = try await session.data(for: request) }
-        catch { throw AccountError(message: "\(kind.title) sunucusuna ulaşılamadı") }
+        catch { throw AccountError(message: "Could not reach \(kind.title)") }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 401 || status == 403 { throw AccountError(message: "API anahtarı kabul edilmedi", needsLogin: true) }
+        if status == 401 || status == 403 { throw AccountError(message: "The API key was rejected", needsLogin: true) }
         guard status == 200, let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            throw AccountError(message: "\(kind.title) yanıtı okunamadı (\(status))")
+            throw AccountError(message: "Could not read the answer from \(kind.title) (\(status))")
         }
         return try parse(kind, body, now: now)
     }
@@ -158,16 +158,16 @@ enum KeyClient {
                 guard let value = (data[key] as? NSNumber)?.doubleValue else { return }
                 reading.amounts.append(.init(id: key, title: title, value: value, currency: "USD"))
             }
-            add("limit_remaining", "Kalan")
-            add("usage_monthly", "Bu ay harcanan")
-            if reading.amounts.isEmpty { add("usage", "Harcanan") }
+            add("limit_remaining", "Left")
+            add("usage_monthly", "Spent this month")
+            if reading.amounts.isEmpty { add("usage", "Spent") }
         } else if kind == .deepseek {
             for item in body["balance_infos"] as? [[String: Any]] ?? [] {
                 guard let currency = item["currency"] as? String, let total = (item["total_balance"] as? String).flatMap(Double.init) else { continue }
-                reading.amounts.append(.init(id: currency, title: "Bakiye", value: total, currency: currency))
+                reading.amounts.append(.init(id: currency, title: "Balance", value: total, currency: currency))
             }
         }
-        guard !reading.amounts.isEmpty else { throw AccountError(message: "\(kind.title) bakiye bildirmedi") }
+        guard !reading.amounts.isEmpty else { throw AccountError(message: "\(kind.title) reported no balance") }
         return reading
     }
 }

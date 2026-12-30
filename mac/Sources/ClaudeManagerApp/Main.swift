@@ -52,7 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Closed Claude profiles would never come back.
         guard model.desktopStage == nil else {
-            model.notice = "Claude profilleri yeniden açılınca çıkabilirsin."
+            model.notice = "You can quit once the Claude profiles are open again."
             return .terminateCancel
         }
         model.cancelSignIn()
@@ -76,9 +76,9 @@ struct MenuBarLabel: View {
 
     var body: some View {
         Image(systemName: model.pendingUpdate == nil ? "chart.bar.fill" : "arrow.down.circle.fill")
-            .accessibilityLabel(model.pendingUpdate == nil ? "Claude Manager" : "Claude Manager, Claude güncellemesi bekliyor")
+            .accessibilityLabel(model.pendingUpdate == nil ? "Claude Manager" : "Claude Manager, a Claude update is waiting")
         if period == "limit" {
-            if let left = model.lowestRemaining { Text("%\(Int(left.rounded(.down)))") }
+            if let left = model.lowestRemaining { Text("\(Int(left.rounded(.down)))%") }
         } else if model.reading != nil, let period = Period(rawValue: period) {
             Text(Format.tokens(model.summary.total(period).total))
         }

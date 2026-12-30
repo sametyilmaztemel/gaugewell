@@ -13,8 +13,8 @@ public struct LimitSample: Equatable, Sendable {
 
     public var reading: LimitReading {
         var windows: [LimitReading.Window] = []
-        if let session { windows.append(.init(id: "session", title: "5 saat", window: UsageWindow(used: session, duration: 5 * 3600))) }
-        if let weekly { windows.append(.init(id: "weekly", title: "Hafta", window: UsageWindow(used: weekly, duration: 7 * 86_400))) }
+        if let session { windows.append(.init(id: "session", title: "5 hours", window: UsageWindow(used: session, duration: 5 * 3600))) }
+        if let weekly { windows.append(.init(id: "weekly", title: "Week", window: UsageWindow(used: weekly, duration: 7 * 86_400))) }
         return LimitReading(windows: windows, readAt: time)
     }
 }
@@ -31,7 +31,7 @@ public struct Profile: Identifiable, Equatable, Sendable {
     public var isRunning = false
     /// The version its window runs. It stays the old one until the profile is opened again.
     public var runningVersion: String?
-    public var label: String { id == 1 ? "Ana" : "Account\(id)" }
+    public var label: String { id == 1 ? "Main" : "Account\(id)" }
 }
 
 /// Reads only session metadata, the last signed-in account id and the plan history.

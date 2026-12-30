@@ -52,7 +52,7 @@ public actor UsageEngine {
         catch {
             // `self.ledger` stays nil, so nothing is saved and the next scan tries again.
             return Reading(summary: Summary(), profiles: reader.profiles(), scannedAt: now,
-                           error: "Geçmiş okunamadı, üzerine yazılmadı: \(error.localizedDescription)", isComplete: false)
+                           error: "The history could not be read and was left as it is: \(error.localizedDescription)", isComplete: false)
         }
         // Release the stored copy so that the edits below do not copy the whole ledger.
         self.ledger = nil
@@ -76,9 +76,9 @@ public actor UsageEngine {
         var failure: String?
         if unsaved, now.timeIntervalSince(lastSave) > 300 || !FileManager.default.fileExists(atPath: ledgerURL.path) {
             do { try ledger.save(to: ledgerURL); lastSave = now; unsaved = false }
-            catch { failure = "Geçmiş kaydedilemedi: \(error.localizedDescription)" }
+            catch { failure = "The history could not be saved: \(error.localizedDescription)" }
         }
-        if !FileManager.default.fileExists(atPath: projects) { failure = "Claude kayıtları bulunamadı: \(projects)" }
+        if !FileManager.default.fileExists(atPath: projects) { failure = "No Claude records found: \(projects)" }
         let saved = reader.savedEmails(home: home)
         let accounts = Accounts(ledger: ledger, proven: emails.merging(saved) { _, fresh in fresh }, typed: typed)
         let summary = Summary.make(ledger: ledger, accounts: accounts, now: now)

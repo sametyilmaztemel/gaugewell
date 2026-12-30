@@ -38,14 +38,14 @@ struct PanelView: View {
                 Text(message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         } else {
-            HStack { ProgressView().controlSize(.small); Text("Kayıtlar ilk kez okunuyor…") }
+            HStack { ProgressView().controlSize(.small); Text("Reading your history for the first time…") }
                 .frame(maxWidth: .infinity, minHeight: 80)
         }
     }
 
     @ViewBuilder private func usage(_ reading: Reading) -> some View {
         header
-        Picker("Dönem", selection: $period) {
+        Picker("Period", selection: $period) {
             ForEach(Period.allCases) { Text($0.title).tag($0) }
         }
         .pickerStyle(.segmented).labelsHidden()
@@ -62,13 +62,13 @@ struct PanelView: View {
         return VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline) {
                 Text(Format.tokens(total.total)).font(.system(size: 28, weight: .semibold, design: .rounded))
-                Text("token").foregroundStyle(.secondary)
+                Text("tokens").foregroundStyle(.secondary)
                 Spacer()
                 if model.isScanning { ProgressView().controlSize(.mini) }
             }
-            Text("Yeni \(Format.tokens(total.fresh)) · Önbellekten \(Format.tokens(total.cacheRead))")
+            Text("New \(Format.tokens(total.fresh)) · From cache \(Format.tokens(total.cacheRead))")
                 .font(.caption).foregroundStyle(.secondary)
-                .help("Yeni: girdi, çıktı ve önbelleğe ilk kez yazılan. Önbellekten: her turda yeniden okunan konuşma geçmişi.")
+                .help("New: input, output and first writes to the cache. From cache: conversation history that is read again every turn.")
         }
     }
 
@@ -78,7 +78,7 @@ struct PanelView: View {
         return VStack(spacing: 8) {
             let shown = model.accounts.filter { $0 != Summary.unknown || usage[$0] != nil }
             let rows = sortsByUsage ? shown.sorted { (usage[$0]?.total ?? 0, $1) > (usage[$1]?.total ?? 0, $0) } : shown
-            if rows.isEmpty { Text("Gösterilecek hesap yok. Ayarlardan (⌘,) ekleyebilir ya da geri getirebilirsin.").font(.caption).foregroundStyle(.secondary) }
+            if rows.isEmpty { Text("No accounts to show. Add or restore one in Settings (⌘,).").font(.caption).foregroundStyle(.secondary) }
             ForEach(rows, id: \.self) { account in
                 let tokens = usage[account] ?? Tokens()
                 AccountRow(account: account, tokens: tokens, share: Double(tokens.total) / Double(largest),
@@ -108,7 +108,7 @@ struct AccountRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if isRenaming {
-                TextField(model.canSetEmail(account) ? "E-posta ya da ad" : "Hesap adı", text: $draft)
+                TextField(model.canSetEmail(account) ? "Email or name" : "Account name", text: $draft)
                     .textFieldStyle(.roundedBorder).focused($focused)
                     .onSubmit(save).onExitCommand { isRenaming = false }
                     .onChange(of: focused) { _, now in
@@ -135,8 +135,8 @@ struct AccountRow: View {
                 .buttonStyle(.plain)
                 .contextMenu {
                     if account != Summary.unknown {
-                        Button("Adını değiştir…", action: rename)
-                        if account.contains("@") { Button("E-postayı kopyala") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(account, forType: .string) } }
+                        Button("Rename…", action: rename)
+                        if account.contains("@") { Button("Copy Email") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(account, forType: .string) } }
                     }
                 }
             }
@@ -153,10 +153,10 @@ struct AccountRow: View {
             ForEach(linked) { LinkedLimitsView(account: $0, showsPlan: linked.count > 1) }
             if linked.isEmpty {
                 if model.isUnnamed(account), !isRenaming {
-                    Button("E-postasını yaz…", action: rename).buttonStyle(.link).font(.caption)
-                        .help("Bu hesapla henüz mesaj yazılmadığı için e-postası bilinmiyor. İlk mesajdan ya da girişten sonra kendiliğinden gelir.")
+                    Button("Enter its email…", action: rename).buttonStyle(.link).font(.caption)
+                        .help("The email is unknown because this account has sent no message yet. It appears by itself after the first message or a sign-in.")
                 }
-                Button("Canlı limit için giriş yap…") { model.signIn(.claude, email: account.contains("@") ? account : nil) }
+                Button("Sign in for live limits…") { model.signIn(.claude, email: account.contains("@") ? account : nil) }
                     .buttonStyle(.link).font(.caption).disabled(model.pendingLogin != nil)
             }
         }
@@ -165,16 +165,16 @@ struct AccountRow: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 3) {
-            line("Çıktı", tokens.output)
-            line("Girdi", tokens.input)
-            line("Önbelleğe yazılan", tokens.cacheWrite)
-            line("Önbellekten okunan", tokens.cacheRead)
+            line("Output", tokens.output)
+            line("Input", tokens.input)
+            line("Cache writes", tokens.cacheWrite)
+            line("Cache reads", tokens.cacheRead)
             if !models.isEmpty { Divider() }
             ForEach(models.sorted { $0.value.total > $1.value.total }, id: \.key) { line(Format.model($0.key), $0.value.total) }
             if account != Summary.unknown {
-                Button("Adını değiştir…", action: rename).buttonStyle(.link)
+                Button("Rename…", action: rename).buttonStyle(.link)
             } else {
-                Text("Hangi hesapla açıldığı kayıtta yazmayan oturumlar.").foregroundStyle(.tertiary)
+                Text("Sessions whose records do not name an account.").foregroundStyle(.tertiary)
             }
         }
         .font(.caption).foregroundStyle(.secondary).padding(.leading, 16)
@@ -222,10 +222,10 @@ struct UsageChart: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Son 14 gün").font(.caption).foregroundStyle(.secondary)
+            Text("Last 14 days").font(.caption).foregroundStyle(.secondary)
             Chart(days) { day in
-                BarMark(x: .value("Gün", day.day, unit: .day), y: .value("Token", day.tokens.total))
-                    .foregroundStyle(by: .value("Hesap", day.account))
+                BarMark(x: .value("Day", day.day, unit: .day), y: .value("Tokens", day.tokens.total))
+                    .foregroundStyle(by: .value("Account", day.account))
             }
             .chartForegroundStyleScale(domain: accounts, range: accounts.map { Self.color(model.position($0), account: $0) })
             .chartLegend(.hidden)
@@ -265,7 +265,7 @@ struct ReadingView: View {
             }
             // Older than two reads: the number may have moved since.
             if !reading.current().isEmpty || !reading.amounts.isEmpty, Date().timeIntervalSince(reading.readAt) > 2 * AccountCenter.interval {
-                Text("\(Format.ago(reading.readAt)) okundu").font(.caption2).foregroundStyle(.orange)
+                Text("Read \(Format.ago(reading.readAt))").font(.caption2).foregroundStyle(.orange)
             }
         }
     }
@@ -285,7 +285,7 @@ struct LinkedLimitsView: View {
                     Text(error).foregroundStyle(.orange).lineLimit(2)
                     Spacer()
                     if account.needsLogin, !account.kind.usesKey {
-                        Button("Giriş yap…") { model.signIn(account.kind, email: account.kind == .claude ? account.name : nil) }
+                        Button("Sign In…") { model.signIn(account.kind, email: account.kind == .claude ? account.name : nil) }
                             .buttonStyle(.link).disabled(model.pendingLogin != nil)
                     }
                 }
@@ -293,7 +293,7 @@ struct LinkedLimitsView: View {
             }
         }
         .contentShape(Rectangle())
-        .contextMenu { Button("Çıkış yap") { model.signOut(account) }.disabled(model.pendingLogin != nil) }
+        .contextMenu { Button("Sign Out") { model.signOut(account) }.disabled(model.pendingLogin != nil) }
     }
 }
 
@@ -305,13 +305,13 @@ struct WindowRow: View {
         HStack(spacing: 6) {
             Text(title).foregroundStyle(.secondary).lineLimit(1).frame(width: 64, alignment: .leading).help(title)
             LevelBar(value: window.remaining / 100, color: color)
-            Text("%\(Int(window.remaining.rounded(.down))) kaldı").monospacedDigit().frame(width: 66, alignment: .trailing)
+            Text("\(Int(window.remaining.rounded(.down)))% left").monospacedDigit().frame(width: 66, alignment: .trailing)
             if let resets = window.resetsAt {
                 Text(Format.until(resets)).foregroundStyle(.secondary).frame(width: 52, alignment: .trailing)
             }
         }
         .font(.caption)
-        .help(isFast ? "Bu hızla giderse limit, yenilenmeden önce dolar." : "")
+        .help(isFast ? "At this pace the limit runs out before it resets." : "")
         .accessibilityElement(children: .combine)
     }
 
@@ -335,9 +335,9 @@ struct AddAccountView: View {
         HStack {
             Text(title)
             Spacer()
-            Menu("Hesap ekle") {
+            Menu("Add Account") {
                 ForEach(ProviderKind.allCases) { kind in
-                    Button(kind.usesKey ? "\(kind.title) (API anahtarı)" : kind.title) {
+                    Button(kind.usesKey ? "\(kind.title) (API key)" : kind.title) {
                         if kind.usesKey { key = ""; keyKind = kind } else { model.signIn(kind) }
                     }
                 }
@@ -347,9 +347,9 @@ struct AddAccountView: View {
         if let pending = model.pendingLogin {
             HStack {
                 ProgressView().controlSize(.mini)
-                Text("\(pending.title) girişi tarayıcıda bekleniyor…")
+                Text("Waiting for the \(pending.title) sign-in in your browser…")
                 Spacer()
-                Button("Vazgeç") { model.cancelSignIn() }.buttonStyle(.link)
+                Button("Cancel") { model.cancelSignIn() }.buttonStyle(.link)
             }
             .font(.caption)
         }
@@ -358,9 +358,9 @@ struct AddAccountView: View {
 
     private func keyField(_ kind: ProviderKind) -> some View {
         HStack {
-            SecureField("\(kind.title) API anahtarı", text: $key).textFieldStyle(.roundedBorder).onSubmit { add(kind) }
-            Button("Ekle") { add(kind) }.disabled(key.isEmpty || isChecking || model.pendingLogin != nil)
-            Button("Vazgeç") { key = ""; keyKind = nil }
+            SecureField("\(kind.title) API key", text: $key).textFieldStyle(.roundedBorder).onSubmit { add(kind) }
+            Button("Add") { add(kind) }.disabled(key.isEmpty || isChecking || model.pendingLogin != nil)
+            Button("Cancel") { key = ""; keyKind = nil }
         }
         .controlSize(.small)
     }
@@ -380,8 +380,8 @@ struct ProvidersView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            AddAccountView(title: "Diğer sağlayıcılar").foregroundStyle(.secondary)
-            if model.otherAccounts.isEmpty { Text("Henüz yok").foregroundStyle(.tertiary) }
+            AddAccountView(title: "Other providers").foregroundStyle(.secondary)
+            if model.otherAccounts.isEmpty { Text("None yet").foregroundStyle(.tertiary) }
             ForEach(model.otherAccounts) { account in
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
@@ -404,8 +404,8 @@ struct UpdateNotice: View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "arrow.down.circle.fill").foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Claude \(version) güncellemesi hazır").fontWeight(.medium)
-                Text("Kurulana kadar boşta kalan pencereler kendini kapatabilir. Aşağıdaki Profiller bölümünden güncelle.")
+                Text("Claude \(version) is ready to install").fontWeight(.medium)
+                Text("Until it is installed, idle windows may close by themselves. Update from Profiles below.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -425,9 +425,9 @@ struct ProfilesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Profiller").foregroundStyle(.secondary)
+                Text("Profiles").foregroundStyle(.secondary)
                 Spacer()
-                Button(model.isCheckingVersion ? "Denetleniyor…" : "Güncellemeyi denetle") { model.checkVersion() }
+                Button(model.isCheckingVersion ? "Checking…" : "Check for Updates") { model.checkVersion() }
                     .buttonStyle(.link).disabled(model.isCheckingVersion || model.desktopStage != nil)
             }
             .font(.caption)
@@ -437,7 +437,7 @@ struct ProfilesView: View {
                 HStack(alignment: .top) {
                     Text(notice).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Button { model.dismissVersionNotice() } label: { Image(systemName: "xmark") }.buttonStyle(.borderless).accessibilityLabel("Kapat")
+                    Button { model.dismissVersionNotice() } label: { Image(systemName: "xmark") }.buttonStyle(.borderless).accessibilityLabel("Dismiss")
                 }
                 .font(.caption)
             }
@@ -453,18 +453,18 @@ struct ProfilesView: View {
             Circle().fill(profile.isRunning ? Color.green : Color.secondary.opacity(0.3)).frame(width: 6, height: 6)
             VStack(alignment: .leading, spacing: 1) {
                 Text(profile.label)
-                Text(profile.currentAccount.map(model.name) ?? "Giriş yapılmamış").foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                Text(profile.currentAccount.map(model.name) ?? "Not signed in").foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     .font(.caption2)
                 if let version = profile.runningVersion {
-                    Text(canUpdate(profile) ? "\(version) · güncelleme var" : version)
+                    Text(canUpdate(profile) ? "\(version) · update available" : version)
                         .font(.caption2).foregroundStyle(canUpdate(profile) ? AnyShapeStyle(.orange) : AnyShapeStyle(.tertiary))
                 }
             }
             Spacer()
             Group {
-                if canUpdate(profile) { Button("Güncelle") { request = Request(profile: profile.id, action: .update) } }
-                if profile.isRunning { Button("Kapat") { request = Request(profile: profile.id, action: .close) } }
-                else { Button("Aç") { model.open(profile) }.disabled(!ManagerCommand.isInstalled) }
+                if canUpdate(profile) { Button("Update") { request = Request(profile: profile.id, action: .update) } }
+                if profile.isRunning { Button("Close") { request = Request(profile: profile.id, action: .close) } }
+                else { Button("Open") { model.open(profile) }.disabled(!ManagerCommand.isInstalled) }
             }
             .controlSize(.small).disabled(model.desktopStage != nil)
         }
@@ -478,15 +478,15 @@ struct ProfilesView: View {
         let updatesAll = action == .update && !model.needsRestart(profile)
         let open = profiles.filter(\.isRunning).map(\.label).joined(separator: ", ")
         return VStack(alignment: .leading, spacing: 6) {
-            Text(action == .close ? "\(profile.label) kapatılsın mı?" : updatesAll ? "Claude güncellensin mi?" : "\(profile.label) yeniden açılsın mı?").fontWeight(.medium)
-            Text((updatesAll ? "Bütün profiller aynı uygulamayı kullandığı için hepsi kapanıp yeniden açılır: \(open). " : "") + "O pencerelerde çalışan iş varsa yarıda kalabilir.")
+            Text(action == .close ? "Close \(profile.label)?" : updatesAll ? "Update Claude?" : "Restart \(profile.label)?").fontWeight(.medium)
+            Text((updatesAll ? "All profiles share one app, so all of these close and reopen: \(open). " : "") + "Work still running in them may be cut off.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button(action == .close ? "Kapat" : "Güncelle") {
+                Button(action == .close ? "Close" : "Update") {
                     request = nil
                     if action == .close { model.close(profile) } else { model.update(profile) }
                 }
-                Button("Vazgeç") { request = nil }
+                Button("Cancel") { request = nil }
             }
             .controlSize(.small)
         }
@@ -502,16 +502,16 @@ struct FooterView: View {
     var body: some View {
         HStack(spacing: 12) {
             if showsSettings {
-                Button { showsSettings = false } label: { Label("Geri", systemImage: "chevron.left") }
+                Button { showsSettings = false } label: { Label("Back", systemImage: "chevron.left") }
                     .keyboardShortcut(.cancelAction)
             } else if let scanned = model.reading?.scannedAt {
-                Text("Güncellendi \(scanned.formatted(date: .omitted, time: .shortened))").font(.caption).foregroundStyle(.tertiary)
+                Text("Updated \(scanned.formatted(.dateTime.hour().minute().locale(Format.locale)))").font(.caption).foregroundStyle(.tertiary)
             }
             Spacer()
             Button { model.refresh(limits: true) } label: { Image(systemName: "arrow.clockwise") }
-                .keyboardShortcut("r").help("Yenile (⌘R)").accessibilityLabel("Yenile")
+                .keyboardShortcut("r").help("Refresh (⌘R)").accessibilityLabel("Refresh")
             Button { showsSettings.toggle() } label: { Image(systemName: showsSettings ? "gearshape.fill" : "gearshape") }
-                .keyboardShortcut(",").help("Ayarlar (⌘,)").accessibilityLabel("Ayarlar")
+                .keyboardShortcut(",").help("Settings (⌘,)").accessibilityLabel("Settings")
         }
         .buttonStyle(.borderless)
     }

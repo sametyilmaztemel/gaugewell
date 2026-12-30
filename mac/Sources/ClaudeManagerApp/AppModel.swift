@@ -160,10 +160,10 @@ final class AppModel {
     func rename(_ account: String, to text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let id = unconfirmedID(account), text.contains("@") else { names[account] = text; return }
-        guard let email = TranscriptParser.address(in: text) else { notice = "Bu bir e-posta adresi değil: \(text)"; return }
+        guard let email = TranscriptParser.address(in: text) else { notice = "This is not an email address: \(text)"; return }
         // Two ids under one email would add their usage together.
         guard !(reading?.emails ?? [:]).merging(knownEmails, uniquingKeysWith: { _, known in known }).contains(where: { $0.key != id && $0.value == email }) else {
-            notice = "\(email) zaten başka bir hesap."
+            notice = "\(email) is already another account."
             return
         }
         typedEmails[id] = email
@@ -174,9 +174,9 @@ final class AppModel {
     func flush() async { await engine.flush() }
 
     func name(_ account: String) -> String {
-        if account == Summary.unknown { return "Hesabı bilinmeyen" }
+        if account == Summary.unknown { return "Unknown account" }
         if let name = names[account], !name.isEmpty { return name }
-        return account.contains("@") ? account : "Yeni hesap (\(account.prefix(4)))"
+        return account.contains("@") ? account : "New account (\(account.prefix(4)))"
     }
 
     /// Usage of the accounts that are shown.
@@ -191,12 +191,12 @@ final class AppModel {
     var manageableAccounts: [ManagedAccount] {
         let claude = accounts.map { account in
             let own = linkedClaude(account), signedIn = own.contains { !$0.needsLogin }
-            let state = signedIn ? "Giriş yapıldı" : account == Summary.unknown ? "Hesabı kayıtta yazmayan oturumlar" : "Giriş yapılmadı"
+            let state = signedIn ? "Signed in" : account == Summary.unknown ? "Sessions that name no account" : "Not signed in"
             return ManagedAccount(id: account, title: name(account), detail: [email(account), state].compactMap { $0 }.joined(separator: " · "),
                                   isSignedIn: signedIn, canRename: account != Summary.unknown, linked: own)
         }
         return claude + otherAccounts.map {
-            ManagedAccount(id: $0.id, title: $0.name, detail: "\($0.kind.title) · \($0.needsLogin ? "Giriş gerekiyor" : "Giriş yapıldı")",
+            ManagedAccount(id: $0.id, title: $0.name, detail: "\($0.kind.title) · \($0.needsLogin ? "Sign-in needed" : "Signed in")",
                            isSignedIn: !$0.needsLogin, canRename: false, linked: [$0])
         }
     }
@@ -216,7 +216,7 @@ final class AppModel {
         }
         linked = await center.list()
         let done = accounts.count - failed.count
-        notice = failed.isEmpty ? "\(done) hesap kaldırıldı." : "Çıkış yapılamadığı için kaldırılamadı: \(failed.map(\.title).joined(separator: ", "))"
+        notice = failed.isEmpty ? "Removed \(done) \(done == 1 ? "account" : "accounts")." : "Not removed, because signing out failed: \(failed.map(\.title).joined(separator: ", "))"
         return Set(failed.map(\.id))
     }
 
@@ -281,7 +281,7 @@ final class AppModel {
                     hidden.remove(account.name)
                     if let id = account.accountID { hidden.remove(id) }
                 }
-                loginNotice = email != nil && account.name != email ? "Tarayıcıda \(account.name) açıktı, o hesap eklendi." : "\(account.name) eklendi."
+                loginNotice = email != nil && account.name != email ? "The browser was signed in as \(account.name), so that account was added." : "Added \(account.name)."
             } catch { loginNotice = error.localizedDescription }
             linked = await center.list()
             pendingLogin = nil
@@ -295,7 +295,7 @@ final class AppModel {
     func addKey(_ kind: ProviderKind, key: String) async -> Bool {
         do {
             let account = try await center.addKey(kind, key: key)
-            notice = "\(account.name) eklendi."
+            notice = "Added \(account.name)."
             linked = await center.list()
             return true
         } catch { notice = error.localizedDescription; return false }
@@ -315,23 +315,23 @@ final class AppModel {
     }
 
     func close(_ profile: Profile) {
-        control("\(profile.label) kapatılıyor…") { desktop, _ in
+        control("Closing \(profile.label)…") { desktop, _ in
             let open = await desktop.close([profile.id])
-            return open.isEmpty ? nil : "\(profile.label) henüz kapanmadı. Penceresinde bir soru bekliyor olabilir."
+            return open.isEmpty ? nil : "\(profile.label) has not closed yet. Its window may be asking you something."
         }
     }
 
     /// Restarts one profile when that is enough. A downloaded update needs every profile closed.
     func update(_ profile: Profile) {
         guard let pendingUpdate, !needsRestart(profile) else {
-            control("\(profile.label) yeniden açılıyor…") { [weak self] desktop, report in
-                await self?.message(desktop.restart(profile.id, report: report), success: "\(profile.label) yeniden başlatıldı.")
+            control("Reopening \(profile.label)…") { [weak self] desktop, report in
+                await self?.message(desktop.restart(profile.id, report: report), success: "Restarted \(profile.label).")
             }
             return
         }
         let agreed = Set((reading?.profiles ?? []).filter(\.isRunning).map(\.id))
-        control("Claude pencereleri kapatılıyor…") { [weak self] desktop, report in
-            await self?.message(desktop.update(to: pendingUpdate, agreed: agreed, report: report), success: "Claude \(pendingUpdate) kuruldu.")
+        control("Closing the Claude windows…") { [weak self] desktop, report in
+            await self?.message(desktop.update(to: pendingUpdate, agreed: agreed, report: report), success: "Installed Claude \(pendingUpdate).")
         }
     }
 
@@ -352,21 +352,21 @@ final class AppModel {
 
     private func show(_ stage: DesktopControl.Stage) {
         desktopStage = switch stage {
-        case .closing: "Claude kapatılıyor…"
-        case .installing: "Güncelleme kuruluyor…"
-        case .reopening: "Profiller yeniden açılıyor…"
+        case .closing: "Closing Claude…"
+        case .installing: "Installing the update…"
+        case .reopening: "Reopening the profiles…"
         }
     }
 
     private func message(_ result: DesktopControl.Result, success: String) -> String {
-        func names(_ ids: [Int]) -> String { ids.map { id in id == 1 ? "Ana" : "Account\(id)" }.joined(separator: ", ") }
+        func names(_ ids: [Int]) -> String { ids.map { id in id == 1 ? "Main" : "Account\(id)" }.joined(separator: ", ") }
         let text = switch result.outcome {
         case .done: success
-        case .stillOpen(let ids): "\(names(ids)) henüz kapanmadı, güncelleme yapılmadı. Penceresindeki soruyu yanıtlayınca kapanırsa buradan yeniden aç."
-        case .notInstalled: "Güncelleme kurulmadı. Claude onu yeniden indirince tekrar dene."
-        case .changed: "Bu arada başka bir profil açılmış, hiçbir pencere kapatılmadı. Listeye bakıp yeniden dene."
+        case .stillOpen(let ids): "Not updated, because this has not closed yet: \(names(ids)). If it closes after you answer its question, open it again here."
+        case .notInstalled: "The update was not installed. Try again once Claude has downloaded it again."
+        case .changed: "Another profile was opened in the meantime, so nothing was closed. Check the list and try again."
         }
-        return result.unopened.isEmpty ? text : "\(text) Şunlar kapandı ama açılamadı, elle aç: \(names(result.unopened))."
+        return result.unopened.isEmpty ? text : "\(text) These closed but did not reopen, so open them yourself: \(names(result.unopened))."
     }
 
     func dismissVersionNotice() { versionNotice = nil }
@@ -378,13 +378,13 @@ final class AppModel {
         Task {
             do {
                 let latest = try await LatestRelease.version()
-                if let installedVersion, latest.compare(installedVersion, options: .numeric) != .orderedDescending { versionNotice = "Claude güncel: \(installedVersion)." }
+                if let installedVersion, latest.compare(installedVersion, options: .numeric) != .orderedDescending { versionNotice = "Claude is up to date: \(installedVersion)." }
                 else if let pendingUpdate {
                     versionNotice = latest.compare(pendingUpdate, options: .numeric) == .orderedDescending
-                        ? "Claude \(latest) çıktı. Şu an \(pendingUpdate) indirilmiş, kurulmayı bekliyor."
-                        : "Claude \(pendingUpdate) indirildi, kurulmayı bekliyor."
+                        ? "Claude \(latest) is out. \(pendingUpdate) is downloaded and waiting to be installed."
+                        : "Claude \(pendingUpdate) is downloaded and waiting to be installed."
                 }
-                else { versionNotice = "Claude \(latest) çıktı. Açık bir profil onu arka planda indirir, hazır olunca burada Güncelle çıkar." }
+                else { versionNotice = "Claude \(latest) is out. An open profile downloads it in the background, and Update appears here once it is ready." }
             } catch { versionNotice = error.localizedDescription }
             isCheckingVersion = false
         }
@@ -392,11 +392,11 @@ final class AppModel {
 
     func open(_ profile: Profile) {
         versionNotice = nil
-        run("\(profile.label) açılamadı") { ManagerCommand.open(profile.id) }
+        run("Could not open \(profile.label)") { ManagerCommand.open(profile.id) }
     }
 
     func syncSSH() {
-        run("SSH ayarları eşitlenemedi", success: "SSH ayarları eşitlendi. Açık profiller atlanır.") { ManagerCommand.sync() }
+        run("Could not sync the SSH settings", success: "Synced the SSH settings. Open profiles are skipped.") { ManagerCommand.sync() }
     }
 
     private func run(_ failure: String, success: String? = nil, _ action: @escaping @Sendable () -> Command.Result?) {
@@ -405,7 +405,7 @@ final class AppModel {
             let result = await Task.detached { action() }.value
             if let result, result.status == 0 { notice = success }
             else {
-                let detail = result?.output.split(separator: "\n").last.map(String.init) ?? "claude-manager çalıştırılamadı"
+                let detail = result?.output.split(separator: "\n").last.map(String.init) ?? "claude-manager could not run"
                 notice = "\(failure): \(detail)"
             }
             refresh()

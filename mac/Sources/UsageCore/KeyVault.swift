@@ -13,9 +13,9 @@ struct KeyVault: Sendable {
         SecItemDelete(query(id) as CFDictionary)
         var item = query(id)
         item[kSecValueData] = Data(key.utf8)
-        item[kSecAttrLabel] = "Claude Manager API anahtarı"
+        item[kSecAttrLabel] = "Claude Manager API key"
         let status = SecItemAdd(item as CFDictionary, nil)
-        guard status == errSecSuccess else { throw AccountError(message: "Anahtar Zinciri'ne kaydedilemedi (\(status))") }
+        guard status == errSecSuccess else { throw AccountError(message: "Could not save to the Keychain (\(status))") }
     }
 
     func key(for id: String) throws -> String {
@@ -23,7 +23,7 @@ struct KeyVault: Sendable {
         item[kSecReturnData] = true
         let status = SecItemCopyMatching(item as CFDictionary, &found)
         guard status == errSecSuccess, let data = found as? Data else {
-            throw AccountError(message: "API anahtarı okunamadı", needsLogin: status == errSecItemNotFound)
+            throw AccountError(message: "Could not read the API key", needsLogin: status == errSecItemNotFound)
         }
         return String(decoding: data, as: UTF8.self)
     }

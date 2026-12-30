@@ -15,22 +15,22 @@ cat > "$app/Contents/Info.plist" <<'P'
 <key>CFBundleExecutable</key><string>ClaudeManager</string>
 <key>CFBundleIdentifier</key><string>com.x13.claude-manager.menubar</string>
 <key>CFBundleName</key><string>Claude Manager</string>
-<key>CFBundleDevelopmentRegion</key><string>tr</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.6.1</string>
-<key>CFBundleVersion</key><string>7</string>
+<key>CFBundleShortVersionString</key><string>0.7.0</string>
+<key>CFBundleVersion</key><string>8</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSUIElement</key><true/>
 <key>LSMultipleInstancesProhibited</key><true/>
 </dict></plist>
 P
 codesign --force --sign - "$app"
-echo "Hazır: $app"
+echo "Ready: $app"
 if [ "${1:-}" = "--install" ]; then
   osascript -e 'if application id "com.x13.claude-manager.menubar" is running then tell application id "com.x13.claude-manager.menubar" to quit' 2>/dev/null || true
   for _ in $(seq 50); do pgrep -x ClaudeManager >/dev/null || break; sleep 0.2; done
   if pgrep -x ClaudeManager >/dev/null; then
-    echo "Claude Manager kapanmadı. Menüsünden Çık deyip yeniden dene." >&2
+    echo "Claude Manager did not quit. Quit it from its settings and try again." >&2
     exit 1
   fi
   rm -rf "/Applications/Claude Manager.app"

@@ -113,7 +113,7 @@ public enum LatestRelease {
         defer { session.finishTasksAndInvalidate() }
         let request = URLRequest(url: address, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         guard let (data, response) = try? await session.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200,
-              let version = parse(data) else { throw AccountError(message: "Son sürüm öğrenilemedi") }
+              let version = parse(data) else { throw AccountError(message: "Could not look up the latest version") }
         return version
     }
 

@@ -5,10 +5,10 @@ public enum Period: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
     public var title: String {
         switch self {
-        case .today: "Bugün"
-        case .week: "7 gün"
-        case .month: "30 gün"
-        case .all: "Tümü"
+        case .today: "Today"
+        case .week: "7 days"
+        case .month: "30 days"
+        case .all: "All"
         }
     }
 

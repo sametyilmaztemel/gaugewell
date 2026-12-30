@@ -26,7 +26,7 @@ public actor AccountCenter {
         guard FileManager.default.fileExists(atPath: file.path) else { return }
         do {
             accounts = try JSONDecoder().decode([LinkedAccount].self, from: Data(contentsOf: file))
-        } catch { loadError = "Hesap listesi okunamadı, üzerine yazılmadı: \(error.localizedDescription)" }
+        } catch { loadError = "The account list could not be read and was left as it is: \(error.localizedDescription)" }
     }
 
     public func list() -> [LinkedAccount] { accounts }
@@ -43,11 +43,11 @@ public actor AccountCenter {
         let session = try session(tool, account)
         do {
             let arguments = tool == .codex ? ["login"] : ["auth", "login", "--claudeai"] + (email.map { ["--email", $0] } ?? [])
-            guard login.begin() else { throw AccountError(message: "Giriş iptal edildi") }
+            guard login.begin() else { throw AccountError(message: "Sign-in cancelled") }
             defer { login.end() }
             let result = session.run(arguments, timeout: 600) { self.login.attach($0) }
-            if login.isCancelled { throw AccountError(message: "Giriş iptal edildi") }
-            guard result?.status == 0 else { throw AccountError(message: "Giriş tamamlanmadı") }
+            if login.isCancelled { throw AccountError(message: "Sign-in cancelled") }
+            guard result?.status == 0 else { throw AccountError(message: "Sign-in was not completed") }
             let identity = try tool == .codex ? CodexClient.identity(session) : ClaudeClient.identity(session)
             // The same account again: the new sign-in takes over, so an expired one is repaired.
             if let known = accounts.first(where: { $0.kind == kind && Self.isSame($0, identity) }) {
@@ -82,7 +82,7 @@ public actor AccountCenter {
     public func addKey(_ kind: ProviderKind, key: String) async throws -> LinkedAccount {
         try writable()
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { throw AccountError(message: "API anahtarı boş") }
+        guard !key.isEmpty else { throw AccountError(message: "The API key is empty") }
         let now = Date()
         let reading = try await KeyClient.limits(kind, key: key, now: now)
         let known = accounts.filter { $0.kind == kind }
@@ -102,7 +102,7 @@ public actor AccountCenter {
     public func addPlaceholders(_ kind: ProviderKind, emails: [String]) throws {
         try writable()
         for email in emails.compactMap(TranscriptParser.address) where !accounts.contains(where: { $0.kind == kind && $0.name == email }) {
-            accounts.append(LinkedAccount(id: UUID().uuidString.lowercased(), kind: kind, name: email, error: "Giriş gerekiyor", needsLogin: true))
+            accounts.append(LinkedAccount(id: UUID().uuidString.lowercased(), kind: kind, name: email, error: "Sign-in needed", needsLogin: true))
         }
         try save()
     }
@@ -111,7 +111,7 @@ public actor AccountCenter {
         try writable()
         guard let account = accounts.first(where: { $0.id == id }) else { return }
         // An expired sign-in has nothing left to end, so it can always be removed.
-        guard logOut(account) || account.needsLogin else { throw AccountError(message: "Çıkış tamamlanamadı, tekrar dene") }
+        guard logOut(account) || account.needsLogin else { throw AccountError(message: "Signing out did not finish. Try again") }
         forget(account)
         try save()
     }
@@ -164,7 +164,7 @@ public actor AccountCenter {
     private func session(_ tool: OfficialTool, _ id: String) throws -> ToolSession {
         if tools[tool].map({ !FileManager.default.isExecutableFile(atPath: $0) }) ?? true { tools[tool] = locate(tool) }
         guard let path = tools[tool] else {
-            throw AccountError(message: tool == .codex ? "Codex aracı yok. ChatGPT uygulamasını kur." : "Claude Code aracı yok. Claude uygulamasında bir kez Code sekmesini aç.")
+            throw AccountError(message: tool == .codex ? "The Codex tool is missing. Install the ChatGPT app." : "The Claude Code tool is missing. Open the Code tab in the Claude app once.")
         }
         let folder = folder(id)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

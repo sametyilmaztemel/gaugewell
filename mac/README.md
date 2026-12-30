@@ -1,76 +1,87 @@
 # Claude Manager
 
-Birden fazla Claude Desktop profilini açan ve hesap başına token tüketimini menü çubuğunda gösteren macOS uygulaması.
+A macOS menu bar app that opens several Claude Desktop profiles and shows token use and remaining limits for each account.
 
-## Kurulum
+## Install
 
-macOS 15 ya da üstü ve Command Line Tools yeterli, Xcode gerekmez.
+Needs macOS 15 or later and the Command Line Tools. Xcode is not required.
 
 ```bash
 ./script/build.sh --install
 ```
 
-Uygulama `/Applications/Claude Manager.app` olarak kurulur ve açılır. Profil açma ve SSH eşitleme, `~/.local/bin/claude-manager` komutunu kullanır. Yoksa:
+This installs and opens `/Applications/Claude Manager.app`. Opening profiles and syncing SSH settings use the `~/.local/bin/claude-manager` command. If you don't have it:
 
 ```bash
 install -m 700 cli/claude-manager ~/.local/bin/claude-manager
 ```
 
-## Ne gösterir
+## What it shows
 
-- Bugün, 7 gün, 30 gün ve tüm kayıtlar için hesap başına token. Satıra tıklayınca girdi, çıktı, önbellek ve model dökümü açılır.
-- Son 14 günün hesap renkleriyle grafiği.
-- Profiller: hangi hesapta, hangi sürümde, açık mı. Aç, Kapat ve Güncelle düğmeleri. Güncelle, açık profillerin hepsini kapatır, kurulumu bekler ve yeniden açar. Hiçbiri zorla kapatılmaz.
-- Her Claude hesabının e-postası, 5 saatlik ve haftalık limitinden kalan yüzde, yenilenmesine kalan süre.
-- Claude güncellemesi beklerken uyarı. Güncelleme ancak bütün profiller kapanınca kurulur, o zamana kadar boşta kalan pencereler kendini kapatır.
-- Codex hesaplarının limitleri, OpenRouter ve DeepSeek bakiyeleri.
+- Tokens per account for today, 7 days, 30 days and all records. Click a row for input, output, cache and models.
+- A chart of the last 14 days in the accounts' colours.
+- Each Claude account's email, the share left of its 5-hour and weekly limits, and the time until they reset.
+- Limits of Codex accounts, and OpenRouter and DeepSeek balances.
+- Profiles: which account, which version, and whether it is open, with Open, Close and Update buttons. Update closes every open profile, waits for the installation and opens them again. Nothing is forced to quit.
+- A notice while a Claude update waits. It installs only once every profile has closed, and until then idle windows close by themselves.
 
-Hesaplar e-postayla görünür. Satıra sağ tıklayıp ad verebilirsin, e-posta altında kalır.
+Right-click a row to give an account a name. The email stays below it.
 
-## Hesap ekleme
+## Accounts
 
-| Sağlayıcı | Giriş | Gerekenler |
+| Provider | Sign-in | Needs |
 |---|---|---|
-| Claude | Tarayıcı, resmî `claude auth login` | Claude uygulaması (içindeki Claude Code kullanılır) |
-| Codex | Tarayıcı, resmî `codex login` | ChatGPT uygulaması (içindeki `codex` kullanılır) |
-| OpenRouter, DeepSeek | API anahtarı | |
+| Claude | Browser, the official `claude auth login` | The Claude app, whose copy of Claude Code is used |
+| Codex | Browser, the official `codex login` | The ChatGPT app, whose copy of `codex` is used |
+| OpenRouter, DeepSeek | API key | |
 
-Hesap satırındaki "Canlı limit için giriş yap…" ya da "Hesap ekle" menüsünü kullan. Tarayıcıda başka bir hesap açıksa giriş sayfasında hesabı değiştir. Kaldırmak için dişliden ayarları aç, hesapları işaretle, "Seçilenleri kaldır…"a bas. Buradaki giriş kapanır, token geçmişi kalır, Claude hesabı "Kaldırılanlar"dan geri gelir, diğerlerini yeniden eklemek gerekir. Claude uygulamasındaki oturumlara dokunmaz. Limitler 5 dakikada bir okunur, okumak token harcamaz. Giriş yapılmamış hesapta Claude uygulamasının ara sıra kaydettiği son yüzde, o limit yenilenene kadar yaşıyla görünür.
+Use "Sign in for live limits…" on an account's row, or "Add Account". If the browser is signed in to another account, switch on the sign-in page.
 
-## Sayılar nereden geliyor
+To remove accounts, open Settings with the gear, tick them and press "Remove Selected…". This signs them out here and keeps their token history. Claude accounts can be restored under "Removed", others must be added again. Sessions in the Claude app are not touched.
 
-| Bilgi | Kaynak |
+Limits are read every 5 minutes, which spends no tokens. An account that is not signed in here shows the last percentage the Claude app recorded, with its age, until that limit resets.
+
+## Where the numbers come from
+
+| Figure | Source |
 |---|---|
-| Token | `~/.claude/projects/**/*.jsonl` içindeki `usage` alanları |
-| Mesajın hesabı | Kayıttaki `userEmail` alanı, yani o an giriş yapılmış hesap |
-| E-posta yoksa oturumun hesabı | `<profil>/claude-code-sessions/<hesap>/<kuruluş>/*.json` |
-| Profilin şimdiki hesabı | `<profil>/config.json` içindeki `lastKnownAccountUuid` |
-| Mesajı olmayan yeni hesabın e-postası | `~/.claude.json` ve yanındaki kopyalarda `oauthAccount`, yoksa buradaki giriş ya da elle yazılan |
-| Son bilinen limit | `<profil>/plan-usage-history.json` |
-| Claude limiti | `claude` aracının `get_usage` isteği |
-| Codex limiti | `codex app-server`, `account/rateLimits/read` |
-| Bakiyeler | `openrouter.ai/api/v1/key`, `api.deepseek.com/user/balance` |
+| Tokens | The `usage` fields in `~/.claude/projects/**/*.jsonl` |
+| A message's account | The `userEmail` field in the record: the account signed in at that moment |
+| A session's account, without an email | `<profile>/claude-code-sessions/<account>/<organization>/*.json` |
+| A profile's current account | `lastKnownAccountUuid` in `<profile>/config.json` |
+| Email of a new account without messages | `oauthAccount` in `~/.claude.json` and the copies beside it, else a sign-in here or what you enter |
+| Last known limit | `<profile>/plan-usage-history.json` |
+| Claude limits | The `get_usage` request of the `claude` tool |
+| Codex limits | `codex app-server`, `account/rateLimits/read` |
+| Balances | `openrouter.ai/api/v1/key`, `api.deepseek.com/user/balance` |
 
-- Aynı mesaj birden çok satırda geçer. Mesaj kimliğine göre bir kez sayılır.
-- Bir oturum başka hesaba taşındıysa eski mesajlar eski hesapta kalır.
-- Yardımcı ajanlar ana oturumun hesabına yazılır.
-- Claude Desktop'ın SSH ile açtığı oturumlar dahildir, çünkü kayıtları Mac'e de iner.
-- **Dahil olmayanlar:** sunucuda doğrudan çalışan Claude Code (örneğin Omnigent), claude.ai ve telefon sohbetleri.
-- Toplamın çoğu önbellekten okunandır: her turda konuşma geçmişi yeniden okunur. "Yeni" satırı bunu ayırır. Token sayısı limit yüzdesiyle aynı şey değildir.
+- A message appears on several lines. It is counted once, by its id.
+- When a session moves to another account, its old messages stay with the old one.
+- Subagents count toward the account of their parent session.
+- Sessions that Claude Desktop opens over SSH are included, because their records are copied to the Mac.
+- **Not included:** Claude Code running directly on a server, claude.ai and phone chats.
+- Most of the total is cache reads: every turn reads the conversation again. The "New" figure leaves them out. Tokens are not the same as the limit percentage.
 
-## Gizlilik
+## Privacy
 
-Uygulama kendisi yalnızca OpenRouter ve DeepSeek'e bağlanır, o da API anahtarı eklediysen. "Güncellemeyi denetle"ye basınca `downloads.claude.ai` adresinden son sürüm numarasını okur. Claude ve Codex girişini resmî araçlar yapar. Uygulama her hesap için `~/Library/Application Support/ClaudeManager/hesaplar/` altında ayrı bir klasör verir, araç imzasını denetler ve giriş anahtarını okumaz. Claude kendi anahtarını Anahtar Zinciri'nde, Codex o klasördeki `auth.json` dosyasında tutar. Bu klasörü paylaşma. API anahtarları Anahtar Zinciri'ndedir. `hesaplar.json` dosyasında eklenen hesapların e-postası, hesap kimliği, kuruluşu, planı, son limiti ya da bakiyesi ve son hatası durur, giriş anahtarı durmaz.
+The app itself connects only to OpenRouter and DeepSeek, and only if you added a key. "Check for Updates" reads the latest version number from `downloads.claude.ai`.
 
-Çerezler açılmaz. `config.json` dosyasında Claude'un giriş önbelleği de durur; dosya bellekte okunur ama yalnızca hesap kimliği alınır. `~/.claude.json` ve kopyaları da bellekte okunur, yalnızca hesap kimliği ve e-posta alınır. `~/Library/Application Support/ClaudeManager/defter.plist` dosyasına token sayılarını, zamanı, modeli, oturum ve hesap kimliklerini, hesap e-postalarını, kayıt dosyalarının yollarını yazar. Konuşma metni yazmaz. Claude eski kayıtları silse de bu geçmiş kalır.
+The official tools handle Claude and Codex sign-ins. The app gives each account its own folder under `~/Library/Application Support/ClaudeManager/hesaplar/`, checks the tool's signature and does not read the credential. Claude keeps its credential in the Keychain, Codex in `auth.json` in that folder, so don't share the folder. API keys are in the Keychain.
 
-## Geliştirme
+In `~/Library/Application Support/ClaudeManager/`:
+
+- `hesaplar.json` holds the added accounts' email, id, organization, plan, last limits or balance and last error. It holds no credential.
+- `defter.plist` holds token counts, times, models, session and account ids, emails and record paths. It holds no conversation text, and it stays when Claude deletes old records.
+
+Cookies are not opened. A profile's `config.json` also contains Claude's sign-in cache: the file is parsed in memory and only the account id is kept. `~/.claude.json` and its copies are parsed too, for the account id and email.
+
+## Development
 
 ```bash
-./script/test.sh                                   # testler
-.build/release/ClaudeManager --json                # panelin toplamları
-.build/release/ClaudeManager --snapshot a.png week # panelin görüntüsü
-.build/release/ClaudeManager --add-claude a@b.com  # hesabı girişsiz listeye ekler, uygulama kapalıyken
+./script/test.sh                                   # tests
+.build/release/ClaudeManager --json                # the panel's totals
+.build/release/ClaudeManager --snapshot a.png week # an image of the panel
+.build/release/ClaudeManager --add-claude a@b.com  # lists an account without signing in, while the app is closed
 ```
 
-Limit hızı hesabı [OpenUsage](https://github.com/robinebers/openusage) projesinden alındı, bkz. [THIRD_PARTY.md](THIRD_PARTY.md).
+The limit pace calculation comes from [OpenUsage](https://github.com/robinebers/openusage), see [THIRD_PARTY.md](THIRD_PARTY.md).
