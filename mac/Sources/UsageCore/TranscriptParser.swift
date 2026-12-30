@@ -18,7 +18,7 @@ struct ParsedChunk {
     var email: String?
 }
 
-enum TranscriptParser {
+public enum TranscriptParser {
     /// Starts at `start` when the bytes before it still match `tail`, otherwise reads the whole file again.
     static func parse(path: String, from start: UInt64, tail: UInt64? = nil, email: String? = nil) -> ParsedChunk? {
         guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
@@ -105,7 +105,7 @@ enum TranscriptParser {
         return address(in: text)
     }
 
-    static func address(in text: String) -> String? {
+    public static func address(in text: String) -> String? {
         text.split(whereSeparator: \.isWhitespace)
             .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:<>()\"'")) }
             .first { word in

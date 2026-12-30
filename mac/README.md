@@ -45,7 +45,7 @@ Hesap satırındaki "Canlı limit için giriş yap…" ya da "Hesap ekle" menüs
 | Mesajın hesabı | Kayıttaki `userEmail` alanı, yani o an giriş yapılmış hesap |
 | E-posta yoksa oturumun hesabı | `<profil>/claude-code-sessions/<hesap>/<kuruluş>/*.json` |
 | Profilin şimdiki hesabı | `<profil>/config.json` içindeki `lastKnownAccountUuid` |
-| Claude Code'un şimdiki hesabının e-postası | `~/.claude.json` içindeki `oauthAccount` |
+| Mesajı olmayan yeni hesabın e-postası | `~/.claude.json` ve yanındaki kopyalarda `oauthAccount`, yoksa buradaki giriş ya da elle yazılan |
 | Son bilinen limit | `<profil>/plan-usage-history.json` |
 | Claude limiti | `claude` aracının `get_usage` isteği |
 | Codex limiti | `codex app-server`, `account/rateLimits/read` |
@@ -62,7 +62,7 @@ Hesap satırındaki "Canlı limit için giriş yap…" ya da "Hesap ekle" menüs
 
 Uygulama kendisi yalnızca OpenRouter ve DeepSeek'e bağlanır, o da API anahtarı eklediysen. "Güncellemeyi denetle"ye basınca `downloads.claude.ai` adresinden son sürüm numarasını okur. Claude ve Codex girişini resmî araçlar yapar. Uygulama her hesap için `~/Library/Application Support/ClaudeManager/hesaplar/` altında ayrı bir klasör verir, araç imzasını denetler ve giriş anahtarını okumaz. Claude kendi anahtarını Anahtar Zinciri'nde, Codex o klasördeki `auth.json` dosyasında tutar. Bu klasörü paylaşma. API anahtarları Anahtar Zinciri'ndedir. `hesaplar.json` dosyasında eklenen hesapların e-postası, hesap kimliği, kuruluşu, planı, son limiti ya da bakiyesi ve son hatası durur, giriş anahtarı durmaz.
 
-Çerezler açılmaz. `config.json` dosyasında Claude'un giriş önbelleği de durur; dosya bellekte okunur ama yalnızca hesap kimliği alınır. `~/.claude.json` da bellekte okunur, yalnızca hesap kimliği ve e-posta alınır. `~/Library/Application Support/ClaudeManager/defter.plist` dosyasına token sayılarını, zamanı, modeli, oturum ve hesap kimliklerini, hesap e-postalarını, kayıt dosyalarının yollarını yazar. Konuşma metni yazmaz. Claude eski kayıtları silse de bu geçmiş kalır.
+Çerezler açılmaz. `config.json` dosyasında Claude'un giriş önbelleği de durur; dosya bellekte okunur ama yalnızca hesap kimliği alınır. `~/.claude.json` ve kopyaları da bellekte okunur, yalnızca hesap kimliği ve e-posta alınır. `~/Library/Application Support/ClaudeManager/defter.plist` dosyasına token sayılarını, zamanı, modeli, oturum ve hesap kimliklerini, hesap e-postalarını, kayıt dosyalarının yollarını yazar. Konuşma metni yazmaz. Claude eski kayıtları silse de bu geçmiş kalır.
 
 ## Geliştirme
 

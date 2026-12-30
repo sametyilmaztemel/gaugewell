@@ -91,7 +91,7 @@ private struct AccountSettings: View {
     @ViewBuilder private func row(_ account: ManagedAccount) -> some View {
         if renaming == account.id {
             HStack {
-                TextField("Hesap adı", text: $draft).textFieldStyle(.roundedBorder).onSubmit { save(account) }.onExitCommand { renaming = nil }
+                TextField(model.canSetEmail(account.id) ? "E-posta ya da ad" : "Hesap adı", text: $draft).textFieldStyle(.roundedBorder).onSubmit { save(account) }.onExitCommand { renaming = nil }
                 Button("Kaydet") { save(account) }
             }
         } else {
@@ -153,7 +153,7 @@ private struct AccountSettings: View {
     }
 
     private func save(_ account: ManagedAccount) {
-        model.names[account.id] = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        model.rename(account.id, to: draft)
         renaming = nil
     }
 }

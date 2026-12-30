@@ -23,6 +23,8 @@ public struct LimitSample: Equatable, Sendable {
 public struct Profile: Identifiable, Equatable, Sendable {
     public var id: Int
     public var folder: String
+    /// The id Claude Desktop reports. Unlike `currentAccount` it changes only with the account itself.
+    public var accountID: String?
     /// An email when known, otherwise the account id.
     public var currentAccount: String?
     public var limits: LimitSample?
@@ -38,6 +40,8 @@ public struct Profile: Identifiable, Equatable, Sendable {
 final class ProfileReader {
     let support: String
     private var seen: [String: Date] = [:]
+    private var settingsSeen: [String: Date] = [:]
+    private var saved: [String: String] = [:]
 
     init(support: String) { self.support = support }
 
@@ -54,7 +58,7 @@ final class ProfileReader {
             guard FileManager.default.fileExists(atPath: folder, isDirectory: &isFolder), isFolder.boolValue else { continue }
             let config = Self.object(folder + "/config.json")
             found.append(Profile(id: number, folder: folder,
-                                 currentAccount: config?["lastKnownAccountUuid"] as? String,
+                                 accountID: config?["lastKnownAccountUuid"] as? String, currentAccount: config?["lastKnownAccountUuid"] as? String,
                                  limits: Self.lastSample(folder + "/plan-usage-history.json")))
             // Organizations of an account appear as folders. A sample from any other one is not this account's.
             if let last = found.indices.last, let account = found[last].currentAccount, let organization = found[last].limits?.organization,
@@ -68,11 +72,22 @@ final class ProfileReader {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
-    /// The account id and email that Claude Code keeps for its own sign-in.
-    static func signedIn(_ path: String) -> (id: String, email: String)? {
-        guard let account = object(path)?["oauthAccount"] as? [String: Any], let id = account["accountUuid"] as? String,
-              let email = (account["emailAddress"] as? String).flatMap(TranscriptParser.address) else { return nil }
-        return (id, email)
+    /// Email by account id from Claude Code's own settings, `~/.claude.json`, and the copies kept beside it.
+    /// A new account is known this way before its first message.
+    func savedEmails(home: String) -> [String: String] {
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: home)) ?? []).filter { $0.hasPrefix(".claude.json") }.sorted()
+        for name in names {
+            let path = home + "/" + name
+            let modified = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+            if let modified, settingsSeen[path] == modified { continue }
+            settingsSeen[path] = modified
+            // A change of account must not forget the previous one, so nothing is removed here.
+            guard let account = Self.object(path)?["oauthAccount"] as? [String: Any], let id = account["accountUuid"] as? String,
+                  UUID(uuidString: id) != nil, let email = (account["emailAddress"] as? String).flatMap(TranscriptParser.address),
+                  name == ".claude.json" || saved[id] == nil else { continue }
+            saved[id] = email
+        }
+        return saved
     }
 
     static func lastSample(_ path: String) -> LimitSample? {

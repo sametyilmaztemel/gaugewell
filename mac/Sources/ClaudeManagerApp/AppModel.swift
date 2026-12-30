@@ -51,6 +51,11 @@ final class AppModel {
     @ObservationIgnored private var knownEmails = UserDefaults.standard.dictionary(forKey: "accountEmails") as? [String: String] ?? [:] {
         didSet { if knownEmails != oldValue { UserDefaults.standard.set(knownEmails, forKey: "accountEmails") } }
     }
+    /// Emails entered by hand for accounts that nothing names yet.
+    private var typedEmails = UserDefaults.standard.dictionary(forKey: "typedEmails") as? [String: String] ?? [:] {
+        didSet { if typedEmails != oldValue { UserDefaults.standard.set(typedEmails, forKey: "typedEmails") } }
+    }
+    @ObservationIgnored private var needsRescan = false
     private var isRemoving = false
     var isBusy: Bool { isRemoving || pendingLogin != nil }
 
@@ -70,13 +75,14 @@ final class AppModel {
         self.timer = timer
     }
 
-    func refresh(limits force: Bool = false) {
+    /// `rescan` repeats a scan that is already under way, because it started with older account names.
+    func refresh(limits force: Bool = false, rescan: Bool = false) {
         readLimits(force: force)
-        guard !isScanning else { return }
+        guard !isScanning else { needsRescan = needsRescan || rescan; return }
         isScanning = true
         Task {
             remember(linked)
-            var reading = await engine.scan(emails: knownEmails)
+            var reading = await engine.scan(emails: knownEmails, typed: typedEmails)
             let profiles = reading.profiles
             let (running, update, installed) = await Task.detached {
                 (ManagerCommand.instances(profiles), PendingUpdate.version(), PendingUpdate.installed())
@@ -90,8 +96,14 @@ final class AppModel {
             // With every profile closed the update is installing itself.
             pendingUpdate = running.isEmpty ? nil : update
             self.reading = reading
-            moveNames(reading.emails)
+            if reading.isComplete {
+                // Kept across launches: the settings file names only the account signed in last.
+                knownEmails.merge(reading.savedEmails) { _, fresh in fresh }
+                moveNames(reading.emails)
+                showNewSignIns(reading.profiles)
+            }
             isScanning = false
+            if needsRescan { needsRescan = false; refresh() }
         }
     }
 
@@ -103,7 +115,13 @@ final class AppModel {
 
     /// A name given while only the account id was known follows the account to its email.
     private func moveNames(_ emails: [String: String]) {
-        var moved = names
+        var emails = emails, moved = names
+        // The real email has turned up: what was attached to the typed one follows it.
+        for (id, typed) in typedEmails {
+            guard let real = emails[id], real != typed else { continue }
+            typedEmails[id] = nil
+            if !emails.values.contains(typed) { emails[typed] = real }
+        }
         for (id, email) in emails {
             guard let name = moved.removeValue(forKey: id), !name.isEmpty else { continue }
             if moved[email, default: ""].isEmpty { moved[email] = name }
@@ -113,12 +131,52 @@ final class AppModel {
         if known != hidden { hidden = known }
     }
 
+    /// Signing a profile in to an account that was removed from the panel brings it back.
+    /// Compares ids: an account that merely gets its email has not been signed in again.
+    private func showNewSignIns(_ profiles: [Profile]) {
+        let previous = UserDefaults.standard.dictionary(forKey: "profileAccountIDs") as? [String: String]
+        var current = previous ?? [:]
+        for profile in profiles {
+            guard let id = profile.accountID else { continue }
+            if let previous, previous["\(profile.id)"] != id {
+                hidden.remove(id)
+                if let account = profile.currentAccount { hidden.remove(account) }
+            }
+            current["\(profile.id)"] = id
+        }
+        if current != previous { UserDefaults.standard.set(current, forKey: "profileAccountIDs") }
+    }
+
+    /// The id of an account that has no email, or only one entered by hand, which can still be corrected.
+    private func unconfirmedID(_ account: String) -> String? {
+        UUID(uuidString: account) != nil ? account : typedEmails.first { $0.value == account && knownEmails[$0.key] == nil }?.key
+    }
+
+    /// Known only by its id: no message yet, and no saved settings name it.
+    func isUnnamed(_ account: String) -> Bool { UUID(uuidString: account) != nil }
+    func canSetEmail(_ account: String) -> Bool { unconfirmedID(account) != nil }
+
+    /// An email entered for an unconfirmed account links it, anything else is a name.
+    func rename(_ account: String, to text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let id = unconfirmedID(account), text.contains("@") else { names[account] = text; return }
+        guard let email = TranscriptParser.address(in: text) else { notice = "Bu bir e-posta adresi değil: \(text)"; return }
+        // Two ids under one email would add their usage together.
+        guard !(reading?.emails ?? [:]).merging(knownEmails, uniquingKeysWith: { _, known in known }).contains(where: { $0.key != id && $0.value == email }) else {
+            notice = "\(email) zaten başka bir hesap."
+            return
+        }
+        typedEmails[id] = email
+        if account != id, let name = names.removeValue(forKey: account) { names[email] = name }
+        refresh(rescan: true)
+    }
+
     func flush() async { await engine.flush() }
 
     func name(_ account: String) -> String {
         if account == Summary.unknown { return "Hesabı bilinmeyen" }
         if let name = names[account], !name.isEmpty { return name }
-        return account.contains("@") ? account : "Hesap \(account.prefix(4))"
+        return account.contains("@") ? account : "Yeni hesap (\(account.prefix(4)))"
     }
 
     /// Usage of the accounts that are shown.
@@ -227,7 +285,7 @@ final class AppModel {
             } catch { loginNotice = error.localizedDescription }
             linked = await center.list()
             pendingLogin = nil
-            refresh()
+            refresh(rescan: true)
         }
     }
 

@@ -7,6 +7,10 @@ public struct Reading: Sendable {
     public var error: String?
     /// Email by account id, as far as known.
     public var emails: [String: String] = [:]
+    /// The part of `emails` that Claude Code's settings state outright.
+    public var savedEmails: [String: String] = [:]
+    /// False when the history could not be read, so that accounts may appear under their ids.
+    public var isComplete = true
 }
 
 /// Scans on its own queue. Only new bytes are read after the first run.
@@ -23,7 +27,7 @@ public actor UsageEngine {
     public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     private let projects: String
-    private let settings: String
+    private let home: String
     private let ledgerURL: URL
     private let reader: ProfileReader
     private var ledger: Ledger?
@@ -32,7 +36,7 @@ public actor UsageEngine {
 
     public init(home: String = NSHomeDirectory(), ledgerURL: URL? = nil) {
         projects = home + "/.claude/projects"
-        settings = home + "/.claude.json"
+        self.home = home
         reader = ProfileReader(support: home + "/Library/Application Support")
         self.ledgerURL = ledgerURL ?? Self.defaultLedgerURL(home: home)
     }
@@ -41,14 +45,14 @@ public actor UsageEngine {
         URL(fileURLWithPath: home + "/Library/Application Support/ClaudeManager/defter.plist")
     }
 
-    /// `emails` names accounts by id, from sign-ins made in this app.
-    public func scan(emails: [String: String] = [:], now: Date = Date()) -> Reading {
+    /// `emails` names accounts by id from evidence, `typed` from what the user entered.
+    public func scan(emails: [String: String] = [:], typed: [String: String] = [:], now: Date = Date()) -> Reading {
         var ledger: Ledger
         do { ledger = try self.ledger ?? Ledger.load(from: ledgerURL) }
         catch {
             // `self.ledger` stays nil, so nothing is saved and the next scan tries again.
             return Reading(summary: Summary(), profiles: reader.profiles(), scannedAt: now,
-                           error: "Geçmiş okunamadı, üzerine yazılmadı: \(error.localizedDescription)")
+                           error: "Geçmiş okunamadı, üzerine yazılmadı: \(error.localizedDescription)", isComplete: false)
         }
         // Release the stored copy so that the edits below do not copy the whole ledger.
         self.ledger = nil
@@ -75,13 +79,12 @@ public actor UsageEngine {
             catch { failure = "Geçmiş kaydedilemedi: \(error.localizedDescription)" }
         }
         if !FileManager.default.fileExists(atPath: projects) { failure = "Claude kayıtları bulunamadı: \(projects)" }
-        var proven = emails
-        if let signedIn = ProfileReader.signedIn(settings) { proven[signedIn.id] = signedIn.email }
-        let accounts = Accounts(ledger: ledger, proven: proven)
+        let saved = reader.savedEmails(home: home)
+        let accounts = Accounts(ledger: ledger, proven: emails.merging(saved) { _, fresh in fresh }, typed: typed)
         let summary = Summary.make(ledger: ledger, accounts: accounts, now: now)
         for index in profiles.indices { profiles[index].currentAccount = profiles[index].currentAccount.map(accounts.name) }
         self.ledger = ledger
-        return Reading(summary: summary, profiles: profiles, scannedAt: now, error: failure, emails: accounts.emails)
+        return Reading(summary: summary, profiles: profiles, scannedAt: now, error: failure, emails: accounts.emails, savedEmails: saved)
     }
 
     public func flush() {

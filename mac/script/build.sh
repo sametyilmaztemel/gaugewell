@@ -17,8 +17,8 @@ cat > "$app/Contents/Info.plist" <<'P'
 <key>CFBundleName</key><string>Claude Manager</string>
 <key>CFBundleDevelopmentRegion</key><string>tr</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.6.0</string>
-<key>CFBundleVersion</key><string>6</string>
+<key>CFBundleShortVersionString</key><string>0.6.1</string>
+<key>CFBundleVersion</key><string>7</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSUIElement</key><true/>
 <key>LSMultipleInstancesProhibited</key><true/>

@@ -108,10 +108,13 @@ struct AccountRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if isRenaming {
-                TextField("Hesap adı", text: $draft)
+                TextField(model.canSetEmail(account) ? "E-posta ya da ad" : "Hesap adı", text: $draft)
                     .textFieldStyle(.roundedBorder).focused($focused)
                     .onSubmit(save).onExitCommand { isRenaming = false }
-                    .onChange(of: focused) { _, now in if !now, isRenaming { save() } }
+                    .onChange(of: focused) { _, now in
+                        // A half-typed email must not be saved by clicking elsewhere.
+                        if !now, isRenaming { if draft.contains("@") { isRenaming = false } else { save() } }
+                    }
             } else {
                 Button(action: toggle) {
                     HStack {
@@ -149,6 +152,10 @@ struct AccountRow: View {
             if let reading = model.desktopLimits(account) { ReadingView(reading: reading) }
             ForEach(linked) { LinkedLimitsView(account: $0, showsPlan: linked.count > 1) }
             if linked.isEmpty {
+                if model.isUnnamed(account), !isRenaming {
+                    Button("E-postasını yaz…", action: rename).buttonStyle(.link).font(.caption)
+                        .help("Bu hesapla henüz mesaj yazılmadığı için e-postası bilinmiyor. İlk mesajdan ya da girişten sonra kendiliğinden gelir.")
+                }
                 Button("Canlı limit için giriş yap…") { model.signIn(.claude, email: account.contains("@") ? account : nil) }
                     .buttonStyle(.link).font(.caption).disabled(model.pendingLogin != nil)
             }
@@ -184,7 +191,7 @@ struct AccountRow: View {
     }
 
     private func save() {
-        model.names[account] = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        model.rename(account, to: draft)
         isRenaming = false
     }
 }

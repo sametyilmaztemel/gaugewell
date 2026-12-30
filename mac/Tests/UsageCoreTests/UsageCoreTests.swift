@@ -87,7 +87,8 @@ private struct Home {
     let ledger = UsageEngine.defaultLedgerURL(home: home.url.path)
     try FileManager.default.removeItem(at: home.url.appendingPathComponent(".claude/projects/p/a.jsonl"))
     try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: ledger.path)
-    #expect(await home.engine.scan(now: home.now).error != nil)
+    let failed = await home.engine.scan(now: home.now)
+    #expect(failed.error != nil && !failed.isComplete)
     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: ledger.path)
     #expect(await home.engine.scan(now: home.now).summary.total(.all).messages == 1)
 }
@@ -231,4 +232,72 @@ private func at(_ stamp: String) -> Date { Date(timeIntervalSince1970: TimeInter
     #expect(all.total(.all).output == 6 && shown.total(.all).output == 1)
     #expect(shown.models[.all]?[home.other] == nil && shown.days.allSatisfy { $0.account == home.account })
     #expect(all.without([]) == all)
+}
+
+private func settings(_ id: String, _ email: String) -> String { #"{"oauthAccount":{"accountUuid":"\#(id)","emailAddress":"\#(email)"}}"# }
+
+@Test func newAccountWithoutMessagesHasItsEmail() async throws {
+    let home = Home(); defer { home.remove() }
+    try home.write(".claude/projects/p/x.jsonl", "")
+    try home.write("Library/Application Support/Claude/config.json", #"{"lastKnownAccountUuid":"\#(home.account)"}"#)
+    try home.write("Library/Application Support/Claude-Account3/config.json", #"{"lastKnownAccountUuid":"\#(home.other)"}"#)
+    let engine = home.engine
+    // Nothing names them yet.
+    #expect(await engine.scan(now: home.now).profiles.map(\.currentAccount) == [home.account, home.other])
+    try home.write(".claude.json", settings(home.account, "one@example.com"))
+    try home.write(".claude.json.backup", settings(home.other, "Two@example.com"))
+    #expect(await engine.scan(now: home.now).profiles.map(\.currentAccount) == ["one@example.com", "two@example.com"])
+    // Claude Code signs in to another account: the first one stays known.
+    try home.write(".claude.json", settings(home.other, "two@example.com") + " ")
+    #expect(await engine.scan(now: home.now).profiles.map(\.currentAccount) == ["one@example.com", "two@example.com"])
+}
+
+@Test func typedOrSignedInEmailNamesAnAccount() async throws {
+    let home = Home(); defer { home.remove() }
+    try home.session("a", account: home.other, created: 1)
+    try home.write(".claude/projects/p/a.jsonl", line("m1", session: "a", output: 1))
+    try home.write("Library/Application Support/Claude-Account3/config.json", #"{"lastKnownAccountUuid":"\#(home.other)"}"#)
+    let reading = await home.engine.scan(emails: [home.other: "new@example.com"], now: home.now)
+    #expect(reading.summary.accounts[.all]?.keys.map { $0 } == ["new@example.com"])
+    #expect(reading.profiles.last?.currentAccount == "new@example.com")
+}
+
+@Test func firstMessageNamesANewAccount() async throws {
+    let home = Home(); defer { home.remove() }
+    try home.write("Library/Application Support/Claude-Account3/config.json", #"{"lastKnownAccountUuid":"\#(home.other)"}"#)
+    try home.session("a", account: home.other, created: 1, profile: "Claude-Account3")
+    let engine = home.engine
+    try home.write(".claude/projects/p/a.jsonl", context("new@example.com", session: "a") + line("m1", session: "a", output: 1))
+    #expect(await engine.scan(now: home.now).profiles.map(\.currentAccount) == ["new@example.com"])
+}
+
+@Test func typedEmailGivesWayToTheRealOne() async throws {
+    let home = Home(); defer { home.remove() }
+    try home.write("Library/Application Support/Claude/config.json", #"{"lastKnownAccountUuid":"\#(home.account)"}"#)
+    try home.session("a", account: home.account, created: 1)
+    try home.write(".claude/projects/p/x.jsonl", "")
+    let engine = home.engine, typed = [home.account: "typo@example.com"]
+    #expect(await engine.scan(typed: typed, now: home.now).profiles.map(\.currentAccount) == ["typo@example.com"])
+    try home.write(".claude/projects/p/a.jsonl", context("real@example.com", session: "a") + line("m1", session: "a", output: 1))
+    let reading = await engine.scan(typed: typed, now: home.now)
+    #expect(reading.profiles.map(\.currentAccount) == ["real@example.com"])
+    #expect(reading.summary.accounts[.all]?.keys.map { $0 } == ["real@example.com"])
+    #expect(reading.profiles.map(\.accountID) == [home.account])
+}
+
+@Test func typedEmailOfAnotherAccountIsNotTakenOver() async throws {
+    let home = Home(); defer { home.remove() }
+    try home.write(".claude/projects/p/x.jsonl", "")
+    try home.write("Library/Application Support/Claude/config.json", #"{"lastKnownAccountUuid":"\#(home.account)"}"#)
+    let reading = await home.engine.scan(emails: [home.other: "one@example.com"], typed: [home.account: "one@example.com"], now: home.now)
+    #expect(reading.profiles.map(\.currentAccount) == [home.account])
+}
+
+@Test func damagedSettingsAreIgnored() async throws {
+    let home = Home(); defer { home.remove() }
+    try home.write(".claude/projects/p/x.jsonl", "")
+    try home.write(".claude.json", "bozuk")
+    try home.write(".claude.json.old", settings("not-an-id", "x@example.com"))
+    try home.write("Library/Application Support/Claude/config.json", #"{"lastKnownAccountUuid":"\#(home.account)"}"#)
+    #expect(await home.engine.scan(now: home.now).profiles.map(\.currentAccount) == [home.account])
 }

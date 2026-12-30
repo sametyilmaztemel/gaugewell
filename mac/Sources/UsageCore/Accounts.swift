@@ -8,7 +8,7 @@ struct Accounts {
     /// Email by account id.
     private(set) var emails: [String: String] = [:]
 
-    init(ledger: Ledger, proven: [String: String] = [:]) {
+    init(ledger: Ledger, proven: [String: String] = [:], typed: [String: String] = [:]) {
         var found: [String: [String: Int]] = [:]
         for (path, record) in ledger.files {
             var counts: [Int32: Int] = [:]
@@ -26,6 +26,8 @@ struct Accounts {
         }
         emails = votes.compactMapValues(Self.most)
         emails.merge(proven) { _, known in known }
+        // Typed by hand, so any real evidence wins, and an email that belongs to another id is not taken over.
+        for (id, email) in typed where emails[id] == nil && !emails.values.contains(email) { emails[id] = email }
     }
 
     func name(_ account: String) -> String { emails[account] ?? account }
