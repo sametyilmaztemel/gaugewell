@@ -4,12 +4,12 @@ public enum Command {
     public struct Result: Sendable { public var status: Int32; public var output: String }
 
     /// Blocks the calling thread, so call it away from the main thread.
-    public static func run(_ path: String, _ arguments: [String], timeout: TimeInterval) -> Result? {
+    public static func run(_ path: String, _ arguments: [String], timeout: TimeInterval, mergesErrors: Bool = true) -> Result? {
         let process = Process(), pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = arguments
         process.standardOutput = pipe
-        process.standardError = pipe
+        process.standardError = mergesErrors ? pipe : FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
         guard (try? process.run()) != nil else { return nil }
         let timer = DispatchWorkItem { if process.isRunning { process.terminate() } }

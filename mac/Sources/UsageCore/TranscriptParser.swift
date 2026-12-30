@@ -5,6 +5,7 @@ struct ParsedMessage {
     var time: Int64
     var tokens: Tokens
     var model: String
+    var email: String?
 }
 
 struct ParsedChunk {
@@ -13,16 +14,18 @@ struct ParsedChunk {
     /// Offset just after the last complete line. An unfinished last line is read again next time.
     var offset: UInt64
     var tail: UInt64?
+    /// The account signed in at the end of the chunk.
+    var email: String?
 }
 
 enum TranscriptParser {
     /// Starts at `start` when the bytes before it still match `tail`, otherwise reads the whole file again.
-    static func parse(path: String, from start: UInt64, tail: UInt64? = nil) -> ParsedChunk? {
+    static func parse(path: String, from start: UInt64, tail: UInt64? = nil, email: String? = nil) -> ParsedChunk? {
         guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? handle.close() }
         let start = tail != nil && self.tail(handle, before: start) == tail ? start : 0
         guard (try? handle.seek(toOffset: start)) != nil else { return nil }
-        var result = ParsedChunk(offset: start)
+        var result = ParsedChunk(offset: start, email: start == 0 ? nil : email)
         var carry = Data()
         while true {
             let done: Bool? = autoreleasepool {
@@ -63,7 +66,9 @@ enum TranscriptParser {
                 let line = UnsafeRawBufferPointer(start: base + cursor, count: end - cursor)
                 cursor = end + 1
                 if result.session == nil { result.session = sessionID(in: line) }
-                if contains(line, "\"usage\""), contains(line, "\"assistant\""), let message = message(in: line) {
+                if contains(line, "\"userEmail\""), let email = email(in: line) { result.email = email }
+                if contains(line, "\"usage\""), contains(line, "\"assistant\""), var message = message(in: line) {
+                    message.email = result.email
                     result.messages.append(message)
                 }
             }
@@ -90,6 +95,23 @@ enum TranscriptParser {
     private static func sessionID(in line: UnsafeRawBufferPointer) -> String? {
         guard contains(line, "\"sessionId\"") else { return nil }
         return object(line)?["sessionId"] as? String
+    }
+
+    /// Claude Code writes `userEmail` into each session's context, and again when the account changes.
+    private static func email(in line: UnsafeRawBufferPointer) -> String? {
+        guard let object = object(line), object["type"] as? String == "attachment",
+              let attachment = object["attachment"] as? [String: Any], attachment["type"] as? String == "session_context",
+              let text = (attachment["context"] as? [String: Any])?["userEmail"] as? String else { return nil }
+        return address(in: text)
+    }
+
+    static func address(in text: String) -> String? {
+        text.split(whereSeparator: \.isWhitespace)
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:<>()\"'")) }
+            .first { word in
+                let parts = word.split(separator: "@", omittingEmptySubsequences: false)
+                return parts.count == 2 && !parts[0].isEmpty && parts[1].contains(".")
+            }?.lowercased()
     }
 
     private static func message(in line: UnsafeRawBufferPointer) -> ParsedMessage? {

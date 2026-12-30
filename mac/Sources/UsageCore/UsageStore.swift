@@ -5,11 +5,25 @@ public struct Reading: Sendable {
     public var profiles: [Profile]
     public var scannedAt: Date
     public var error: String?
+    /// Email by account id, as far as known.
+    public var emails: [String: String] = [:]
 }
 
 /// Scans on its own queue. Only new bytes are read after the first run.
 public actor UsageEngine {
+    private struct Work {
+        var path: String
+        var from: UInt64
+        var tail: UInt64?
+        var email: String?
+    }
+
+    // Scans block their thread, so they stay off Swift's shared pool.
+    private let queue = DispatchSerialQueue(label: "com.x13.claude-manager.scan", qos: .utility)
+    public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
     private let projects: String
+    private let settings: String
     private let ledgerURL: URL
     private let reader: ProfileReader
     private var ledger: Ledger?
@@ -18,6 +32,7 @@ public actor UsageEngine {
 
     public init(home: String = NSHomeDirectory(), ledgerURL: URL? = nil) {
         projects = home + "/.claude/projects"
+        settings = home + "/.claude.json"
         reader = ProfileReader(support: home + "/Library/Application Support")
         self.ledgerURL = ledgerURL ?? Self.defaultLedgerURL(home: home)
     }
@@ -36,16 +51,17 @@ public actor UsageEngine {
         }
         // Release the stored copy so that the edits below do not copy the whole ledger.
         self.ledger = nil
-        let profiles = reader.profiles()
+        var profiles = reader.profiles()
+        if ledger.dropForeignLimits(&profiles, now: now) { unsaved = true }
         if reader.updateOwners(&ledger.owners, profiles: profiles) { unsaved = true }
 
-        var work: [(path: String, from: UInt64, tail: UInt64?)] = []
+        var work: [Work] = []
         for (path, size) in transcripts() {
             let known = ledger.files[path]
-            if size > known?.offset ?? 0 { work.append((path, known?.offset ?? 0, known?.tail)) }
-            else if size < known?.offset ?? 0 { work.append((path, 0, nil)) }
+            if size > known?.offset ?? 0 { work.append(Work(path: path, from: known?.offset ?? 0, tail: known?.tail, email: known?.email)) }
+            else if size < known?.offset ?? 0 { work.append(Work(path: path, from: 0)) }
         }
-        let chunks = Self.parse(work.map { (projects + "/" + $0.path, $0.from, $0.tail) })
+        let chunks = Self.parse(work, in: projects)
         for (item, chunk) in zip(work, chunks) {
             guard let chunk, chunk.offset != ledger.files[item.path]?.offset else { continue }
             ledger.add(chunk, to: item.path)
@@ -58,9 +74,11 @@ public actor UsageEngine {
             catch { failure = "Geçmiş kaydedilemedi: \(error.localizedDescription)" }
         }
         if !FileManager.default.fileExists(atPath: projects) { failure = "Claude kayıtları bulunamadı: \(projects)" }
-        let summary = Summary.make(ledger: ledger, now: now)
+        let accounts = Accounts(ledger: ledger, signedIn: ProfileReader.signedIn(settings))
+        let summary = Summary.make(ledger: ledger, accounts: accounts, now: now)
+        for index in profiles.indices { profiles[index].currentAccount = profiles[index].currentAccount.map(accounts.name) }
         self.ledger = ledger
-        return Reading(summary: summary, profiles: profiles, scannedAt: now, error: failure)
+        return Reading(summary: summary, profiles: profiles, scannedAt: now, error: failure, emails: accounts.emails)
     }
 
     public func flush() {
@@ -80,19 +98,24 @@ public actor UsageEngine {
         return found
     }
 
-    private static func parse(_ work: [(String, UInt64, UInt64?)]) -> [ParsedChunk?] {
+    private static func parse(_ work: [Work], in root: String) -> [ParsedChunk?] {
         guard !work.isEmpty else { return [] }
         var results = [ParsedChunk?](repeating: nil, count: work.count)
         let lock = NSLock()
-        let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = max(2, ProcessInfo.processInfo.activeProcessorCount / 2)
-        for (index, item) in work.enumerated() {
-            queue.addOperation {
-                let chunk = TranscriptParser.parse(path: item.0, from: item.1, tail: item.2)
+        var next = 0
+        // The calling thread takes part, so this cannot wait for a thread that never comes.
+        DispatchQueue.concurrentPerform(iterations: max(2, ProcessInfo.processInfo.activeProcessorCount / 2)) { _ in
+            while true {
+                lock.lock()
+                let index = next
+                next += 1
+                lock.unlock()
+                guard index < work.count else { return }
+                let item = work[index]
+                let chunk = TranscriptParser.parse(path: root + "/" + item.path, from: item.from, tail: item.tail, email: item.email)
                 lock.lock(); results[index] = chunk; lock.unlock()
             }
         }
-        queue.waitUntilAllOperationsAreFinished()
         return results
     }
 }

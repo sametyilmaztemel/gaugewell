@@ -21,7 +21,8 @@ struct Entry: Equatable {
     var time: Int64
     var input: Int32, output: Int32, cacheRead: Int32, cacheWrite: Int32
     var model: Int32
-    var reserved: Int32 = 0
+    /// Index into `Ledger.emails` plus one, or zero when the transcript did not say.
+    var email: Int32 = 0
 
     var tokens: Tokens {
         Tokens(input: Int(input), output: Int(output), cacheRead: Int(cacheRead),

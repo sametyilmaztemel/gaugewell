@@ -20,22 +20,28 @@ install -m 700 cli/claude-manager ~/.local/bin/claude-manager
 
 - Bugün, 7 gün, 30 gün ve tüm kayıtlar için hesap başına token. Satıra tıklayınca girdi, çıktı, önbellek ve model dökümü açılır.
 - Son 14 günün hesap renkleriyle grafiği.
-- Profiller: açık mı, hangi hesapta, Claude'un kaydettiği son haftalık limit ve bu kaydın yaşı.
-- OpenUsage kuruluysa ve verisi güncelse canlı limitler.
+- Profiller: açık mı, hangi hesapta.
+- Her Claude hesabının e-postası, 5 saatlik ve haftalık limitinden kalan yüzde, yenilenmesine kalan süre.
+- Codex, Cursor, Copilot, OpenCode, OpenRouter gibi diğer sağlayıcılar. OpenUsage'a eklenen her hesap burada da görünür.
 
-Hesap adları kimliğin ilk dört harfiyle gelir. Satıra sağ tıklayıp değiştirebilirsin.
+Hesaplar e-postayla görünür. Satıra sağ tıklayıp ad verebilirsin, e-posta altında kalır.
+
+Canlı limitler ve diğer sağlayıcılar için [OpenUsage](https://github.com/robinebers/openusage) kurulu, açık ve hesaplara giriş yapılmış olmalı. Claude hesabının OpenUsage'daki adı e-posta olarak kalmalı, yoksa satırıyla eşleşmez ve "Diğer sağlayıcılar"da görünür. Yoksa Claude'un ara sıra kaydettiği son yüzde, yaşıyla birlikte görünür.
 
 ## Sayılar nereden geliyor
 
 | Bilgi | Kaynak |
 |---|---|
 | Token | `~/.claude/projects/**/*.jsonl` içindeki `usage` alanları |
-| Oturumun hesabı | `<profil>/claude-code-sessions/<hesap>/<kuruluş>/*.json` |
+| Mesajın hesabı | Kayıttaki `userEmail` alanı, yani o an giriş yapılmış hesap |
+| E-posta yoksa oturumun hesabı | `<profil>/claude-code-sessions/<hesap>/<kuruluş>/*.json` |
 | Profilin şimdiki hesabı | `<profil>/config.json` içindeki `lastKnownAccountUuid` |
-| Haftalık limit | `<profil>/plan-usage-history.json` |
-| Canlı limit | `OpenUsage.app` içindeki `openusage` komutunun önbelleği |
+| Claude Code'un şimdiki hesabının e-postası | `~/.claude.json` içindeki `oauthAccount` |
+| Son bilinen limit | `<profil>/plan-usage-history.json` |
+| Canlı limit, diğer sağlayıcılar | `OpenUsage.app` içindeki `openusage` komutunun önbelleği |
 
 - Aynı mesaj birden çok satırda geçer. Mesaj kimliğine göre bir kez sayılır.
+- Bir oturum başka hesaba taşındıysa eski mesajlar eski hesapta kalır.
 - Yardımcı ajanlar ana oturumun hesabına yazılır.
 - Claude Desktop'ın SSH ile açtığı oturumlar dahildir, çünkü kayıtları Mac'e de iner.
 - **Dahil olmayanlar:** sunucuda doğrudan çalışan Claude Code (örneğin Omnigent), claude.ai ve telefon sohbetleri.
@@ -43,7 +49,7 @@ Hesap adları kimliğin ilk dört harfiyle gelir. Satıra sağ tıklayıp deği�
 
 ## Gizlilik
 
-Uygulama ağa çıkmaz. Çerezleri ve Anahtar Zinciri'ni açmaz. `config.json` dosyasında Claude'un giriş önbelleği de durur; dosya bellekte okunur ama yalnızca hesap kimliği alınır. `~/Library/Application Support/ClaudeManager/defter.plist` dosyasına token sayılarını, zamanı, modeli, oturum ve hesap kimliklerini, kayıt dosyalarının yollarını yazar. Konuşma metni yazmaz. Claude eski kayıtları silse de bu geçmiş kalır.
+Uygulama ağa çıkmaz. Çerezleri ve Anahtar Zinciri'ni açmaz. `config.json` dosyasında Claude'un giriş önbelleği de durur; dosya bellekte okunur ama yalnızca hesap kimliği alınır. `~/.claude.json` da bellekte okunur, yalnızca hesap kimliği ve e-posta alınır. `~/Library/Application Support/ClaudeManager/defter.plist` dosyasına token sayılarını, zamanı, modeli, oturum ve hesap kimliklerini, hesap e-postalarını, kayıt dosyalarının yollarını yazar. Konuşma metni yazmaz. Claude eski kayıtları silse de bu geçmiş kalır.
 
 ## Geliştirme
 

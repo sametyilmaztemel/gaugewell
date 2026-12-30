@@ -35,7 +35,7 @@ struct PanelView: View {
             .pickerStyle(.segmented).labelsHidden()
             accounts(reading.summary)
             UsageChart(days: reading.summary.days, accounts: model.accounts)
-            if !model.limits.isEmpty { LiveLimitsView(limits: model.limits) }
+            ProvidersView(providers: model.otherProviders)
             ProfilesView(profiles: reading.profiles)
             ForEach([reading.error, model.notice].compactMap { $0 }, id: \.self) { message in
                 Text(message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -65,14 +65,23 @@ struct PanelView: View {
         let usage = summary.accounts[period] ?? [:]
         let largest = max(usage.values.map(\.total).max() ?? 0, 1)
         return VStack(spacing: 8) {
-            ForEach(Array(model.accounts.enumerated()), id: \.element) { index, account in
+            let rows = Array(model.accounts.enumerated()).filter { $0.element != Summary.unknown || usage[$0.element] != nil }
+            ForEach(rows, id: \.element) { index, account in
                 let tokens = usage[account] ?? Tokens()
                 AccountRow(account: account, tokens: tokens, share: Double(tokens.total) / Double(largest),
                            color: UsageChart.color(index, account: account),
-                           models: summary.models[period]?[account] ?? [:],
+                           models: summary.models[period]?[account] ?? [:], limits: model.limits(account),
                            isExpanded: expanded == account) {
                     expanded = expanded == account ? nil : account
                 }
+            }
+            if model.accountsWithoutLiveLimits > 0 {
+                HStack {
+                    Text("\(model.accountsWithoutLiveLimits) hesabın canlı limiti yok").foregroundStyle(.secondary)
+                    Spacer()
+                    Button(OpenUsage.isInstalled ? "OpenUsage'da giriş yap…" : "OpenUsage'ı indir…") { model.openOpenUsage() }.buttonStyle(.link)
+                }
+                .font(.caption)
             }
         }
     }
@@ -85,6 +94,7 @@ struct AccountRow: View {
     let share: Double
     let color: Color
     let models: [String: Tokens]
+    let limits: [AccountLimits]
     let isExpanded: Bool
     let toggle: () -> Void
     @State private var draft = ""
@@ -102,7 +112,12 @@ struct AccountRow: View {
                 Button(action: toggle) {
                     HStack {
                         Circle().fill(color).frame(width: 8, height: 8)
-                        Text(model.name(account)).lineLimit(1)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(model.name(account)).lineLimit(1).truncationMode(.middle)
+                            if let email = model.email(account) {
+                                Text(email).font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            }
+                        }
                         Spacer()
                         Text(Format.tokens(tokens.total)).monospacedDigit()
                         Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
@@ -114,6 +129,7 @@ struct AccountRow: View {
                 .contextMenu { if account != Summary.unknown { Button("Adını değiştir…", action: rename) } }
             }
             LevelBar(value: share, color: color)
+            ForEach(limits) { LimitsView(limits: $0, showsPlan: limits.count > 1) }
             if isExpanded { details }
         }
     }
@@ -129,7 +145,7 @@ struct AccountRow: View {
             if account != Summary.unknown {
                 Button("Adını değiştir…", action: rename).buttonStyle(.link)
             } else {
-                Text("Masaüstündeki oturumu silinmiş ya da terminalden açılmış kayıtlar.").foregroundStyle(.tertiary)
+                Text("Hangi hesapla açıldığı kayıtta yazmayan oturumlar.").foregroundStyle(.tertiary)
             }
         }
         .font(.caption).foregroundStyle(.secondary).padding(.leading, 16)
@@ -205,39 +221,91 @@ struct UsageChart: View {
     }
 }
 
-struct LiveLimitsView: View {
-    let limits: [LiveLimit]
+struct LimitsView: View {
+    let limits: AccountLimits
+    let showsPlan: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if showsPlan, let plan = limits.plan { Text(plan).font(.caption2).foregroundStyle(.secondary) }
+            if let window = limits.session { WindowRow(title: "5 saat", window: window) }
+            if let window = limits.weekly { WindowRow(title: "Hafta", window: window) }
+            // Older than two OpenUsage refreshes: the number may have moved since.
+            if Date().timeIntervalSince(limits.readAt) > 600 {
+                Text("\(Format.ago(limits.readAt)) okundu").font(.caption2).foregroundStyle(.orange)
+            }
+        }
+        .padding(.leading, 16)
+    }
+}
+
+struct WindowRow: View {
+    let title: String
+    let window: UsageWindow
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title).foregroundStyle(.secondary).lineLimit(1).frame(width: 64, alignment: .leading).help(title)
+            LevelBar(value: window.remaining / 100, color: color)
+            Text("%\(Int(window.remaining.rounded(.down))) kaldı").monospacedDigit().frame(width: 66, alignment: .trailing)
+            if let resets = window.resetsAt {
+                Text(Format.until(resets)).foregroundStyle(.secondary).frame(width: 52, alignment: .trailing)
+            }
+        }
+        .font(.caption)
+        .help(isFast ? "Bu hızla giderse limit, yenilenmeden önce dolar." : "")
+        .accessibilityElement(children: .combine)
+    }
+
+    private var isFast: Bool {
+        guard let resets = window.resetsAt, let duration = window.duration else { return false }
+        return Pace.evaluate(used: window.used, limit: 100, resetsAt: resets, periodDuration: duration)?.status == .behind
+    }
+
+    private var color: Color { window.remaining <= 10 ? .red : isFast ? .orange : .green }
+}
+
+struct ProvidersView: View {
+    @Environment(AppModel.self) private var model
+    let providers: [ProviderAccount]
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Limitler (OpenUsage)").font(.caption).foregroundStyle(.secondary)
-            ForEach(limits) { limit in
-                VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text("Diğer sağlayıcılar").foregroundStyle(.secondary)
+                Spacer()
+                Button(OpenUsage.isInstalled ? "Ekle…" : "OpenUsage'ı indir…") { model.openOpenUsage() }.buttonStyle(.link)
+                    .help("Codex, Cursor, Copilot, OpenCode, OpenRouter ve diğerleri OpenUsage'dan eklenir.")
+            }
+            if providers.isEmpty { Text("Henüz yok").foregroundStyle(.tertiary) }
+            ForEach(providers) { provider in
+                VStack(alignment: .leading, spacing: 2) {
                     HStack {
-                        Text(limit.name).lineLimit(1).truncationMode(.middle)
+                        Text(provider.name).lineLimit(1).truncationMode(.middle)
+                        if let plan = provider.plan { Text(plan).foregroundStyle(.secondary) }
                         Spacer()
-                        if limit.isStale, let fetched = limit.fetchedAt {
-                            Text(Format.ago(fetched)).foregroundStyle(.orange)
+                        if provider.isStale, let fetched = provider.fetchedAt {
+                            Text("\(Format.ago(fetched)) okundu").foregroundStyle(.orange)
                         }
                     }
-                    if let window = limit.session { row("5 saat", window) }
-                    if let window = limit.weekly { row("Hafta", window) }
+                    ForEach(provider.resources) { row($0) }
                 }
-                .font(.caption)
             }
+        }
+        .font(.caption)
+    }
+
+    @ViewBuilder private func row(_ resource: ProviderAccount.Resource) -> some View {
+        let title = Format.resource(resource.id)
+        switch resource.value {
+        case .window(let window): WindowRow(title: title, window: window)
+        case .amount(let left, let total, let unit):
+            line(title, Format.amount(left, unit) + (total.map { " / " + Format.amount($0, unit) } ?? "") + " kaldı")
+        case .spent(let amount, let unit): line(title, Format.amount(amount, unit) + " harcandı")
         }
     }
 
-    private func row(_ title: String, _ window: LiveLimit.Window) -> some View {
-        let pace = window.resetsAt.flatMap { reset in
-            window.duration.flatMap { Pace.evaluate(used: window.used, limit: 100, resetsAt: reset, periodDuration: $0) }
-        }
-        let isFast = pace?.status == .behind
-        return HStack(spacing: 6) {
-            Text(title).frame(width: 40, alignment: .leading).foregroundStyle(.secondary)
-            LevelBar(value: window.used / 100, color: window.used >= 90 ? .red : isFast ? .orange : .green)
-            Text("%\(Int(window.used.rounded()))").monospacedDigit().frame(width: 36, alignment: .trailing)
-        }
-        .help(isFast ? "Bu hızla giderse limit, yenilenmeden önce dolar." : "")
+    private func line(_ title: String, _ value: String) -> some View {
+        HStack { Text(title).foregroundStyle(.secondary); Spacer(); Text(value).monospacedDigit() }
     }
 }
 
@@ -253,7 +321,7 @@ struct ProfilesView: View {
                     Circle().fill(profile.isRunning ? Color.green : Color.secondary.opacity(0.3)).frame(width: 6, height: 6)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(profile.label)
-                        Text(subtitle(profile)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        Text(subtitle(profile)).font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer()
                     Button("Aç") { model.open(profile) }
@@ -264,13 +332,8 @@ struct ProfilesView: View {
         }
     }
 
-    /// Claude records these percentages now and then, so the age is part of the reading.
     private func subtitle(_ profile: Profile) -> String {
-        var parts = [profile.currentAccount.map(model.name) ?? "Giriş yapılmamış"]
-        if let limits = profile.limits, let weekly = limits.weekly, Date().timeIntervalSince(limits.time) < 7 * 86_400 {
-            parts.append("haftalık %\(Int(weekly.rounded())), \(Format.ago(limits.time))")
-        }
-        return parts.joined(separator: " · ")
+        profile.currentAccount.map(model.name) ?? "Giriş yapılmamış"
     }
 }
 

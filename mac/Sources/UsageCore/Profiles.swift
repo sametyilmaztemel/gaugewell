@@ -9,12 +9,14 @@ public struct LimitSample: Equatable, Sendable {
     public var time: Date
     public var session: Double?
     public var weekly: Double?
+    var organization: String?
 }
 
 /// One Claude Desktop data folder, numbered the way the `claude-manager` command numbers them.
 public struct Profile: Identifiable, Equatable, Sendable {
     public var id: Int
     public var folder: String
+    /// An email when known, otherwise the account id.
     public var currentAccount: String?
     public var limits: LimitSample?
     public var isRunning = false
@@ -45,6 +47,9 @@ final class ProfileReader {
             found.append(Profile(id: number, folder: folder,
                                  currentAccount: config?["lastKnownAccountUuid"] as? String,
                                  limits: Self.lastSample(folder + "/plan-usage-history.json")))
+            // Organizations of an account appear as folders. A sample from any other one is not this account's.
+            if let last = found.indices.last, let account = found[last].currentAccount, let organization = found[last].limits?.organization,
+               !FileManager.default.fileExists(atPath: "\(folder)/claude-code-sessions/\(account)/\(organization)") { found[last].limits = nil }
         }
         return found.sorted { $0.id < $1.id }
     }
@@ -54,13 +59,20 @@ final class ProfileReader {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
+    /// The account id and email that Claude Code keeps for its own sign-in.
+    static func signedIn(_ path: String) -> (id: String, email: String)? {
+        guard let account = object(path)?["oauthAccount"] as? [String: Any], let id = account["accountUuid"] as? String,
+              let email = (account["emailAddress"] as? String).flatMap(TranscriptParser.address) else { return nil }
+        return (id, email)
+    }
+
     static func lastSample(_ path: String) -> LimitSample? {
         guard let samples = object(path)?["samples"] as? [[String: Any]],
               let last = samples.max(by: { stamp($0) < stamp($1) }), stamp(last) > 0,
               let usage = last["u"] as? [String: Any] else { return nil }
         return LimitSample(time: Date(timeIntervalSince1970: stamp(last) / 1000),
                            session: (usage["fh"] as? NSNumber)?.doubleValue,
-                           weekly: (usage["sd"] as? NSNumber)?.doubleValue)
+                           weekly: (usage["sd"] as? NSNumber)?.doubleValue, organization: last["org"] as? String)
     }
 
     private static func stamp(_ sample: [String: Any]) -> Double { (sample["t"] as? NSNumber)?.doubleValue ?? 0 }

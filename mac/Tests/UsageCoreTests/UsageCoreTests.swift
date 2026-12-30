@@ -134,10 +134,115 @@ private struct Home {
     #expect(ManagerCommand.running(profiles, processes: "\(app) --user-data-dir=\(base)Claude-Account3 --x") == [3])
 }
 
-@Test func openUsageDropsWindowsThatHaveReset() {
-    let json = #"{"schema":"openusage.limits.v2","providers":{"claude@1":{"displayName":"Claude · a","stale":true,"fetchedAt":"2026-12-16T05:54:13.000Z","resources":{"session":{"used":3,"windowSeconds":18000},"weekly":{"used":67,"resetsAt":"2026-12-18T15:00:00.000Z","windowSeconds":604800}}}}}"#
-    let at = { Date(timeIntervalSince1970: TimeInterval(TranscriptParser.epoch($0)!)) }
-    #expect(OpenUsageLimits.parse(Data(json.utf8), now: at("2026-12-30T00:00:00.000Z")).isEmpty)
-    let live = OpenUsageLimits.parse(Data(json.utf8), now: at("2026-12-17T00:00:00.000Z"))
-    #expect(live.first?.weekly?.used == 67 && live.first?.session == nil && live.first?.name == "a")
+private func context(_ email: String, session: String) -> String {
+    #"{"type":"attachment","sessionId":"\#(session)","attachment":{"type":"session_context","context":{"userEmail":"The user's email address is \#(email). Use it only to identify the user."}}}"# + "\n"
+}
+
+@Test func emailInTheTranscriptBeatsTheFolder() async throws {
+    let home = Home(); defer { home.remove() }
+    for id in ["a", "b", "moved"] { try home.session(id, account: home.account, created: 1) }
+    try home.write(".claude/projects/p/a.jsonl", line("m0", session: "a", output: 1) + context("one@example.com", session: "a") + line("m1", session: "a", output: 1))
+    try home.write(".claude/projects/p/b.jsonl", context("one@example.com", session: "b") + line("m2", session: "b", output: 1))
+    // Ran under another account and moved here later. One subagent has no context line.
+    try home.write(".claude/projects/p/moved.jsonl", context("two@example.com", session: "moved") + (0..<9).map { line("x\($0)", session: "moved", output: 1) }.joined())
+    try home.write(".claude/projects/p/moved/subagents/agent.jsonl", line("y", session: "moved", output: 1))
+    // No email anywhere in this session: the folder decides.
+    try home.session("silent", account: home.account, created: 1)
+    try home.write(".claude/projects/p/silent.jsonl", line("z", session: "silent", output: 1))
+    let accounts = await home.engine.scan(now: home.now).summary.accounts[.all]
+    #expect(accounts?.mapValues(\.messages) == ["one@example.com": 4, "two@example.com": 10])
+}
+
+@Test func accountChangeInsideASessionSplitsIt() async throws {
+    let home = Home(); defer { home.remove() }
+    let path = ".claude/projects/p/a.jsonl", engine = home.engine
+    let first = context("one@example.com", session: "a") + line("m1", session: "a", output: 1)
+    try home.write(path, first)
+    _ = await engine.scan(now: home.now)
+    let second = first + line("m2", session: "a", output: 1)
+    try home.write(path, second)
+    #expect(await engine.scan(now: home.now).summary.accounts[.all]?["one@example.com"]?.messages == 2)
+    try home.write(path, second + context("two@example.com", session: "a") + line("m3", session: "a", output: 1))
+    #expect(await engine.scan(now: home.now).summary.accounts[.all]?["two@example.com"]?.messages == 1)
+}
+
+@Test func versionOneLedgerGainsEmailsAndKeepsDeletedHistory() async throws {
+    let home = Home(); defer { home.remove() }
+    try home.write(".claude/projects/p/a.jsonl", context("one@example.com", session: "a") + line("m1", session: "a", output: 1))
+    var old = Ledger()
+    old.version = 1
+    old.emails = nil
+    let message = ParsedMessage(id: fnv1a("m1"), time: 1_798_000_000, tokens: Tokens(output: 1), model: "m")
+    var gone = message
+    gone.id = fnv1a("gone")
+    old.add(ParsedChunk(messages: [message], session: "a", offset: 999_999), to: "p/a.jsonl")
+    old.add(ParsedChunk(messages: [gone], session: "g", offset: 10), to: "p/gone.jsonl")
+    try old.save(to: UsageEngine.defaultLedgerURL(home: home.url.path))
+    let accounts = await home.engine.scan(now: home.now).summary.accounts[.all]
+    #expect(accounts?.mapValues(\.messages) == ["one@example.com": 1, Summary.unknown: 1])
+}
+
+private let openUsageJSON = #"{"schema":"openusage.limits.v2","providers":{"claude@1":{"displayName":"Claude · One@example.com","plan":"Team","stale":true,"fetchedAt":"2026-12-16T05:54:13.000Z","resources":{"session":{"unit":"percent","used":3,"limit":100,"windowSeconds":18000},"weekly":{"unit":"percent","used":67,"limit":100,"resetsAt":"2026-12-18T15:00:00.000Z","windowSeconds":604800}}},"openrouter@2":{"displayName":"OpenRouter","stale":false,"fetchedAt":"2026-12-16T05:54:13.000Z","resources":{"balance":{"kind":"balance","unit":"usd","available":4.5},"extraUsage":{"unit":"usd","used":2}}}}}"#
+private func at(_ stamp: String) -> Date { Date(timeIntervalSince1970: TimeInterval(TranscriptParser.epoch(stamp)!)) }
+
+@Test func openUsageReadsEveryProviderAndDropsWindowsThatHaveReset() throws {
+    let late = OpenUsage.parse(Data(openUsageJSON.utf8), now: at("2026-12-30T00:00:00.000Z"))
+    #expect(late.first { $0.kind == "claude" }?.resources.isEmpty == true)
+    let live = OpenUsage.parse(Data(openUsageJSON.utf8), now: at("2026-12-17T00:00:00.000Z"))
+    let claude = try #require(live.first { $0.kind == "claude" })
+    #expect(claude.email == "one@example.com" && claude.window("weekly")?.remaining == 33 && claude.window("session") == nil)
+    #expect(live.first { $0.kind == "openrouter" }?.resources.map(\.value) == [.amount(left: 4.5, of: nil, unit: "usd"), .spent(2, unit: "usd")])
+}
+
+@Test func currentOpenUsageReadingBeatsClaudeSample() {
+    let now = at("2026-12-17T00:00:00.000Z")
+    var providers = OpenUsage.parse(Data(openUsageJSON.utf8), now: now)
+    let profile = Profile(id: 1, folder: "/x", currentAccount: "one@example.com", limits: LimitSample(time: at("2026-12-16T23:00:00.000Z"), session: 10, weekly: 70))
+    let find = { AccountLimits.find(account: "one@example.com", profiles: [profile], providers: providers, now: now) }
+    // Stale: the newer sample wins and keeps the known reset time.
+    #expect(find().map(\.weekly) == [UsageWindow(used: 70, resetsAt: at("2026-12-18T15:00:00.000Z"), duration: 604_800)])
+    #expect(find().first?.session?.remaining == 90)
+    for i in providers.indices { providers[i].isStale = false }
+    #expect(find().map(\.weekly?.used) == [67])
+    // A second plan under the same email stays separate.
+    var second = providers.first { $0.kind == "claude" }!
+    second.id = "claude@2"
+    providers.append(second)
+    #expect(find().map(\.id) == ["claude@1", "claude@2"])
+}
+
+@Test func limitsFromBeforeAnAccountChangeAreDropped() {
+    var ledger = Ledger()
+    let start = at("2026-12-17T00:00:00.000Z")
+    var profiles = [Profile(id: 1, folder: "/x", currentAccount: "A", limits: LimitSample(time: start, session: 1, weekly: 1))]
+    _ = ledger.dropForeignLimits(&profiles, now: start.addingTimeInterval(60))
+    #expect(profiles[0].limits != nil)
+    profiles[0].currentAccount = "B"
+    _ = ledger.dropForeignLimits(&profiles, now: start.addingTimeInterval(120))
+    #expect(profiles[0].limits == nil)
+    profiles[0].limits = LimitSample(time: start.addingTimeInterval(180), session: 1, weekly: 1)
+    _ = ledger.dropForeignLimits(&profiles, now: start.addingTimeInterval(240))
+    #expect(profiles[0].limits != nil)
+}
+
+@Test func forkUnderAnotherAccountKeepsOldMessagesWithTheirOwner() async throws {
+    let home = Home(); defer { home.remove() }
+    try home.session("old", account: home.account, created: 1)
+    try home.session("fork", account: home.other, created: 2)
+    let shared = line("m1", session: "old", output: 1) + line("m2", session: "old", output: 1)
+    try home.write(".claude/projects/p/old.jsonl", shared)
+    try home.write(".claude/projects/p/fork.jsonl", shared + context("two@example.com", session: "fork") + line("m3", session: "fork", output: 1))
+    let accounts = await home.engine.scan(now: home.now).summary.accounts[.all]
+    #expect(accounts?.mapValues(\.messages) == [home.account: 2, "two@example.com": 1])
+}
+
+@Test func signedInEmailIsNotGivenToAnotherAccount() async throws {
+    let home = Home(); defer { home.remove() }
+    try home.write(".claude.json", #"{"oauthAccount":{"accountUuid":"\#(home.account)","emailAddress":"one@example.com"}}"#)
+    try home.session("moved", account: home.other, created: 1)
+    try home.session("silent", account: home.other, created: 1)
+    try home.write(".claude/projects/p/moved.jsonl", context("one@example.com", session: "moved") + line("m1", session: "moved", output: 1))
+    try home.write(".claude/projects/p/silent.jsonl", line("m2", session: "silent", output: 1))
+    let accounts = await home.engine.scan(now: home.now).summary.accounts[.all]
+    #expect(accounts?.mapValues(\.messages) == ["one@example.com": 1, home.other: 1])
 }

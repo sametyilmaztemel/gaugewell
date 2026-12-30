@@ -43,19 +43,23 @@ public struct Summary: Equatable, Sendable {
         (accounts[period] ?? [:]).values.reduce(into: Tokens()) { $0 += $1 }
     }
 
-    static func make(ledger: Ledger, now: Date = Date(), calendar: Calendar = .current, chartDays: Int = 14) -> Summary {
-        struct Best { var entry: Entry; var account: String; var created: Double }
+    static func make(ledger: Ledger, accounts: Accounts? = nil, now: Date = Date(), calendar: Calendar = .current, chartDays: Int = 14) -> Summary {
+        struct Best { var entry: Entry; var account: String; var rank: (Int, Double) }
+        let accounts = accounts ?? Accounts(ledger: ledger)
         var unique: [UInt64: Best] = [:]
         for (path, record) in ledger.files {
             let owner = owner(of: path, record: record, owners: ledger.owners)
-            let account = owner?.account ?? unknown
+            let fallback = accounts.sessions[Accounts.session(path, record, ledger.owners)] ?? owner.map { accounts.name($0.account) }
             let created = owner?.createdAt ?? .infinity
             for entry in record.entries {
+                let email = ledger.email(entry.email)
+                let account = email ?? fallback ?? unknown
+                let rank = (email != nil ? 0 : fallback != nil ? 1 : 2, created)
                 guard var best = unique[entry.id] else {
-                    unique[entry.id] = Best(entry: entry, account: account, created: created); continue
+                    unique[entry.id] = Best(entry: entry, account: account, rank: rank); continue
                 }
                 // A fork copies old messages into a new transcript. They belong to the first session.
-                if created < best.created { best.account = account; best.created = created }
+                if rank < best.rank { best.account = account; best.rank = rank }
                 if entry.output > best.entry.output { best.entry = entry }
                 unique[entry.id] = best
             }
@@ -91,7 +95,7 @@ public struct Summary: Equatable, Sendable {
     /// Subagent transcripts carry the parent's session id. Remote ones sit in `ssh-<parent id>/`.
     static func owner(of path: String, record: FileRecord, owners: [String: SessionOwner]) -> SessionOwner? {
         let parts = path.split(separator: "/").map(String.init)
-        var candidates = [record.session].compactMap { $0 }
+        var candidates = [Accounts.session(path, record, owners)]
         if let folder = parts.first, folder.hasPrefix("ssh-") { candidates.append(String(folder.dropFirst(4))) }
         if parts.count > 1 { candidates.append((parts[1] as NSString).deletingPathExtension) }
         return candidates.lazy.compactMap { owners[$0] }.first

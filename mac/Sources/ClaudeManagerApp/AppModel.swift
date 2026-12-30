@@ -5,7 +5,7 @@ import UsageCore
 @MainActor @Observable
 final class AppModel {
     private(set) var reading: Reading?
-    private(set) var limits: [LiveLimit] = []
+    private(set) var providers: [ProviderAccount] = []
     private(set) var isScanning = false
     var notice: String? {
         didSet {
@@ -41,14 +41,25 @@ final class AppModel {
         Task {
             var reading = await engine.scan()
             let profiles = reading.profiles
-            let (running, limits) = await Task.detached {
-                (ManagerCommand.running(profiles), OpenUsageLimits.read())
+            let (running, providers) = await Task.detached {
+                (ManagerCommand.running(profiles), OpenUsage.read())
             }.value
             for index in reading.profiles.indices { reading.profiles[index].isRunning = running.contains(reading.profiles[index].id) }
             self.reading = reading
-            self.limits = limits
+            moveNames(reading.emails)
+            self.providers = providers
             isScanning = false
         }
+    }
+
+    /// A name given while only the account id was known follows the account to its email.
+    private func moveNames(_ emails: [String: String]) {
+        var moved = names
+        for (id, email) in emails {
+            guard let name = moved.removeValue(forKey: id), !name.isEmpty else { continue }
+            if moved[email, default: ""].isEmpty { moved[email] = name }
+        }
+        if moved != names { names = moved }
     }
 
     func flush() async { await engine.flush() }
@@ -56,7 +67,7 @@ final class AppModel {
     func name(_ account: String) -> String {
         if account == Summary.unknown { return "Hesabı bilinmeyen" }
         if let name = names[account], !name.isEmpty { return name }
-        return "Hesap \(account.prefix(4))"
+        return account.contains("@") ? account : "Hesap \(account.prefix(4))"
     }
 
     /// Every account with usage or a signed-in profile, in a fixed order so that colours stay put.
@@ -64,9 +75,44 @@ final class AppModel {
         guard let reading else { return [] }
         var ids = Set((reading.summary.accounts[.all] ?? [:]).keys)
         ids.formUnion(reading.profiles.compactMap(\.currentAccount))
+        ids.formUnion(providers.filter { $0.kind == "claude" }.compactMap(\.email))
         ids.remove(Summary.unknown)
         let sorted = ids.sorted()
         return reading.summary.accounts[.all]?[Summary.unknown] == nil ? sorted : sorted + [Summary.unknown]
+    }
+
+    /// The email, when a custom name hides it.
+    func email(_ account: String) -> String? {
+        account.contains("@") && name(account) != account ? account : nil
+    }
+
+    func limits(_ account: String) -> [AccountLimits] {
+        AccountLimits.find(account: account, profiles: reading?.profiles ?? [], providers: providers)
+    }
+
+    /// Claude accounts have their own rows, unless a custom name in OpenUsage hides the email.
+    var otherProviders: [ProviderAccount] {
+        providers.filter { $0.kind != "claude" || $0.email == nil }
+    }
+
+    /// Claude accounts whose limits are missing or old because OpenUsage is not reading them.
+    var accountsWithoutLiveLimits: Int {
+        let live = providers.filter { $0.kind == "claude" && !$0.isStale }
+        let missing = accounts.filter { account in account != Summary.unknown && !live.contains { $0.email == account } }
+        // A custom name in OpenUsage hides the email, but that account does have live limits.
+        return max(missing.count - live.filter { $0.email == nil }.count, 0)
+    }
+
+    func openOpenUsage() {
+        guard OpenUsage.isInstalled else {
+            if let page = URL(string: "https://github.com/robinebers/openusage/releases/latest") { NSWorkspace.shared.open(page) }
+            return
+        }
+        NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: OpenUsage.app), configuration: .init()) { _, error in
+            guard let message = error?.localizedDescription else { return }
+            Task { @MainActor in self.notice = "OpenUsage açılamadı: \(message)" }
+        }
+        notice = "OpenUsage menü çubuğunda. Hesapları oradan ekle ya da yeniden giriş yap, limitler burada görünür."
     }
 
     func open(_ profile: Profile) {
