@@ -17,7 +17,7 @@ enum Snapshot {
         window.orderBack(nil)
         Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { timer in
             MainActor.assumeIsolated {
-                guard model.reading != nil, !model.isScanning else { return }
+                guard model.reading != nil, !model.isScanning, !model.isReadingServerNow else { return }
                 timer.invalidate()
                 window.setContentSize(host.fittingSize)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) {

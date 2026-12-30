@@ -29,6 +29,10 @@ final class AppModel {
     private(set) var desktopStage: String?
     private(set) var isCheckingVersion = false
     private(set) var versionNotice: String?
+    private(set) var server: ServerStatus?
+    private(set) var serverProblem: String?
+    /// The SSH host of the team accounts. Empty turns the section off.
+    private(set) var serverHost = UserDefaults.standard.string(forKey: "serverHost") ?? ""
     var notice: String? {
         didSet {
             noticeTimer?.cancel()
@@ -62,6 +66,8 @@ final class AppModel {
     @ObservationIgnored private let engine = UsageEngine()
     @ObservationIgnored private let center = AccountCenter()
     @ObservationIgnored private var isReadingLimits = false
+    @ObservationIgnored private var isReadingServer = false
+    @ObservationIgnored private var nextServerRead = Date.distantPast
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var noticeTimer: Task<Void, Never>?
 
@@ -78,6 +84,7 @@ final class AppModel {
     /// `rescan` repeats a scan that is already under way, because it started with older account names.
     func refresh(limits force: Bool = false, rescan: Bool = false) {
         readLimits(force: force)
+        readServer(force: force)
         guard !isScanning else { needsRescan = needsRescan || rescan; return }
         isScanning = true
         Task {
@@ -105,6 +112,39 @@ final class AppModel {
             isScanning = false
             if needsRescan { needsRescan = false; refresh() }
         }
+    }
+
+    /// Keeps the last answer when the server cannot be reached. Its rows show how old they are.
+    private func readServer(force: Bool) {
+        guard !serverHost.isEmpty, !isReadingServer, force || nextServerRead <= Date() else { return }
+        isReadingServer = true
+        let host = serverHost
+        Task {
+            let answer = await Task.detached { Swift.Result { try ServerStatus.read(host: host) } }.value
+            isReadingServer = false
+            // The host may have been changed while this one was answering.
+            guard host == serverHost else { readServer(force: true); return }
+            switch answer {
+            case .success(let status): server = status; serverProblem = nil
+            case .failure(let error): serverProblem = error.localizedDescription
+            }
+            nextServerRead = Date().addingTimeInterval(AccountCenter.interval)
+        }
+    }
+
+    var isReadingServerNow: Bool { !serverHost.isEmpty && server == nil && serverProblem == nil }
+
+    /// Returns whether the host was accepted.
+    func setServer(_ text: String) -> Bool {
+        let host = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard host.isEmpty || ServerStatus.isValidHost(host) else { notice = "This is not an SSH host name: \(host)"; return false }
+        guard host != serverHost else { return true }
+        serverHost = host
+        UserDefaults.standard.set(host, forKey: "serverHost")
+        server = nil
+        serverProblem = nil
+        readServer(force: true)
+        return true
     }
 
     private func remember(_ accounts: [LinkedAccount]) {

@@ -10,6 +10,7 @@ struct SettingsView: View {
     @AppStorage("showsProviders") private var showsProviders = true
     @AppStorage("showsProfiles") private var showsProfiles = true
     @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var host = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -19,6 +20,14 @@ struct SettingsView: View {
                 Toggle("Last 14 days chart", isOn: $showsChart)
                 Toggle("Other providers", isOn: $showsProviders)
                 Toggle("Profiles", isOn: $showsProfiles)
+            }
+            section("Server") {
+                HStack {
+                    TextField("SSH host, for example my-server", text: $host).textFieldStyle(.roundedBorder).onSubmit { if model.setServer(host) { host = model.serverHost } }
+                    Button("Save") { if model.setServer(host) { host = model.serverHost } }.disabled(host == model.serverHost)
+                }
+                Text("Shows the Dev Team Lead accounts on that host. Leave it empty to hide them.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             section("General") {
                 Picker("In the menu bar", selection: $menuBarPeriod) {
@@ -35,7 +44,7 @@ struct SettingsView: View {
             }
         }
         .controlSize(.small)
-        .onAppear { opensAtLogin = SMAppService.mainApp.status == .enabled }
+        .onAppear { opensAtLogin = SMAppService.mainApp.status == .enabled; host = model.serverHost }
     }
 
     private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {

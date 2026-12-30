@@ -51,6 +51,7 @@ struct PanelView: View {
         .pickerStyle(.segmented).labelsHidden()
         accounts(model.summary)
         if showsChart { UsageChart(days: model.summary.days, accounts: model.accounts) }
+        if !model.serverHost.isEmpty { ServerView(period: period) }
         // A sign-in in progress has its cancel button here.
         if showsProviders || model.pendingLogin != nil { ProvidersView() }
         // The update notice points to this section.

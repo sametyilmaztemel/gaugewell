@@ -21,6 +21,7 @@ install -m 700 cli/claude-manager ~/.local/bin/claude-manager
 - Tokens per account for today, 7 days, 30 days and all records. Click a row for input, output, cache and models.
 - A chart of the last 14 days in the accounts' colours.
 - Each Claude account's email, the share left of its 5-hour and weekly limits, and the time until they reset.
+- Server: the Dev Team Lead accounts on an SSH host, with their limits, tokens per role and model, running workers, and a warning a week before a sign-in ends.
 - Limits of Codex accounts, and OpenRouter and DeepSeek balances.
 - Profiles: which account, which version, and whether it is open, with Open, Close and Update buttons. Update closes every open profile, waits for the installation and opens them again. Nothing is forced to quit.
 - A notice while a Claude update waits. It installs only once every profile has closed, and until then idle windows close by themselves.
@@ -40,6 +41,10 @@ Use "Sign in for live limits…" on an account's row, or "Add Account". If the b
 To remove accounts, open Settings with the gear, tick them and press "Remove Selected…". This signs them out here and keeps their token history. Claude accounts can be restored under "Removed", others must be added again. Sessions in the Claude app are not touched.
 
 Limits are read every 5 minutes, which spends no tokens. An account that is not signed in here shows the last percentage the Claude app recorded, with its age, until that limit resets.
+
+## Server accounts
+
+Enter the SSH host under Settings › Server. The app runs `~/.local/bin/ekip-ozet` there every 5 minutes with your own SSH set-up. [server/ekip-ozet](server/ekip-ozet) is that command: it needs the `ekip` tool of the Dev Team Lead beside it. The figures are separate from the total at the top, and sessions that Claude Desktop opened over SSH are left out because the Mac already counts them.
 
 ## Where the numbers come from
 
@@ -64,7 +69,7 @@ Limits are read every 5 minutes, which spends no tokens. An account that is not 
 
 ## Privacy
 
-The app itself connects only to OpenRouter and DeepSeek, and only if you added a key. "Check for Updates" reads the latest version number from `downloads.claude.ai`.
+The app itself connects only to OpenRouter and DeepSeek, and only if you added a key. It runs `ssh` to your server, and only if you entered one. "Check for Updates" reads the latest version number from `downloads.claude.ai`.
 
 The official tools handle Claude and Codex sign-ins. The app gives each account its own folder under `~/Library/Application Support/ClaudeManager/hesaplar/`, checks the tool's signature and does not read the credential. Claude keeps its credential in the Keychain, Codex in `auth.json` in that folder, so don't share the folder. API keys are in the Keychain.
 
