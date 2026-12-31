@@ -21,7 +21,7 @@ install -m 700 cli/claude-manager ~/.local/bin/claude-manager
 - Tokens per account for today, 7 days, 30 days and all records. Click a row for input, output, cache and models.
 - A chart of the last 14 days in the accounts' colours.
 - Each Claude account's email, the share left of its 5-hour and weekly limits, and the time until they reset.
-- Server: the Dev Team Lead accounts on an SSH host, with their limits, tokens per role and model, running workers, and a warning a week before a sign-in ends.
+- Server: the Dev Team Lead accounts on an SSH host (a lead that pays with an API key is shown without limits), with their limits, tokens per role and model, running workers, and a warning a week before a sign-in ends.
 - Limits of Codex accounts, and OpenRouter and DeepSeek balances.
 - Profiles: which account, which version, and whether it is open, with Open, Close and Update buttons. Update closes every open profile, waits for the installation and opens them again. Nothing is forced to quit.
 - A notice while a Claude update waits. It installs only once every profile has closed, and until then idle windows close by themselves.

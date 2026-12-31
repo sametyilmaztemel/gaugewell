@@ -17,7 +17,7 @@ cat > "$app/Contents/Info.plist" <<'P'
 <key>CFBundleName</key><string>Claude Manager</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.8.0</string>
+<key>CFBundleShortVersionString</key><string>0.8.1</string>
 <key>CFBundleVersion</key><string>9</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSUIElement</key><true/>

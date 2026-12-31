@@ -11,6 +11,8 @@ CACHE = ekip.DIR + "/ozet-onbellek.json"
 ZONE = datetime.timezone(datetime.timedelta(hours=3))
 FIELDS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 VERSION = 2
+LEAD_CACHE = ekip.DIR + "/lider-onbellek.json"
+PRICES = {"claude-opus-5-6": (4, 20, 0.2, 5)}                 # dolar / 1M token: girdi, cikti, onbellek okuma, 5 dk onbellek yazma
 
 def read(path):
     """Bir kayit: e-posta, acan arac, rol ve gun basina [girdi, cikti, okuma, yazma, mesaj]."""
@@ -44,7 +46,7 @@ def read(path):
     return {"email": email, "entry": entry, "role": role, "days": days}
 
 def records():
-    try: cache = json.load(open(CACHE)); cache = cache["files"] if cache.get("version") == VERSION else {}
+    try: cache = json.load(open(CACHE)); cache = cache["files"] if cache.get("version") in (2, 3) else {}
     except (OSError, ValueError, KeyError, TypeError, AttributeError): cache = {}
     found, oldest = {}, time.time() - 31 * 86400
     for path in glob.iglob(ROOT + "**/*.jsonl", recursive=True):
@@ -53,7 +55,7 @@ def records():
         if info.st_mtime < oldest: continue
         name, mark = path[len(ROOT):], [info.st_size, info.st_mtime]
         old = cache.get(name)
-        try: found[name] = old if old and old["mark"] == mark else {"mark": mark, **read(path)}
+        try: found[name] = old if old and old["mark"][:2] == mark else {"mark": mark, **read(path)}
         except OSError: continue
     # Omnigent silinen oturumun kaydini da siler; harcanan token yine de sayilmali.
     limit, bases = (datetime.datetime.now(ZONE).date() - datetime.timedelta(31)).isoformat(), {n.rsplit("/", 1)[-1] for n in found}
@@ -63,6 +65,43 @@ def records():
     with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as out: json.dump({"version": VERSION, "files": found}, out)
     os.replace(new, CACHE)
     return found
+
+def lead_use():
+    """API anahtariyla calisan liderin gunluk kullanimi: gun -> model -> [girdi, cikti, okuma, yazma, istek]. Agent SDK oturumlari diske
+    kayit yazmaz, sayilar Omnigent'ten gelir. Omnigent yalnizca toplami verir: her okumada artan kisim o gune yazilir."""
+    try: saved = json.load(open(LEAD_CACHE))
+    except (OSError, ValueError): saved = {"seen": {}, "days": {}}
+    limit = datetime.datetime.now(ZONE).date() - datetime.timedelta(31)
+    after = None
+    for _ in range(20):
+        page = ekip.omnigent("/v1/sessions?limit=100" + (f"&after={after}" if after else ""))
+        if not page: break
+        rows = page.get("data") or []
+        for row in rows:
+            sid, stamp = row["id"], row.get("updated_at") or 0
+            day = datetime.datetime.fromtimestamp(stamp, ZONE).date()
+            old = saved["seen"].get(sid) or {"stamp": 0, "models": {}}
+            if row.get("agent_name") != "dev-team-lead" or day < limit or old["stamp"] == stamp and row.get("status") != "running": continue
+            body = ekip.omnigent(f"/v1/sessions/{sid}")
+            if not body or body.get("harness") != "claude-sdk": continue
+            for model, use in (body.get("usage_by_model") or {}).items():
+                if use.get("input_tokens") is None: continue             # yalnizca iscilerde kullanilan model: token yerine toplam ucret gelir
+                now = [int(use.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")]
+                last = old["models"].get(model) or [0] * 4
+                more = [max(0, a - b) for a, b in zip(now, last)]
+                if any(more):
+                    box = saved["days"].setdefault(day.isoformat(), {}).setdefault(model, [0] * 5)
+                    for i, value in enumerate(more + [1]): box[i] += value
+                old["models"][model] = [max(a, b) for a, b in zip(now, last)]
+            old["stamp"] = stamp; saved["seen"][sid] = old
+        if not page.get("has_more") or not rows or datetime.datetime.fromtimestamp(rows[-1].get("updated_at") or 0, ZONE).date() < limit: break
+        after = rows[-1]["id"]
+    saved["days"] = {d: v for d, v in saved["days"].items() if d >= limit.isoformat()}
+    saved["seen"] = {s: v for s, v in saved["seen"].items() if v["stamp"] >= time.time() - 40 * 86400}
+    new = LEAD_CACHE + f".{os.getpid()}"
+    with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as out: json.dump(saved, out)
+    os.replace(new, LEAD_CACHE)
+    return saved["days"]
 
 def main():
     os.makedirs(ekip.DIR, mode=0o700, exist_ok=True)
@@ -94,8 +133,19 @@ def main():
         limits = (body or {}).get("rate_limits") or {}
         windows = [{"id": key, "title": title, "used": limits[key]["utilization"], "resetsAt": limits[key].get("resets_at"), "seconds": seconds}
                    for key, title, seconds in (("five_hour", "5 hours", 18000), ("seven_day", "Week", 604800)) if (limits.get(key) or {}).get("utilization") is not None]
-        accounts.append({"slot": int(slot), "isLead": slot == "4", "email": email, "needsLogin": error == "GIRIS GEREKIYOR", "limitsRead": bool(windows),
+        accounts.append({"slot": int(slot), "isLead": False, "email": email, "needsLogin": error == "GIRIS GEREKIYOR", "limitsRead": bool(windows),
                          "windows": windows, "loginEnds": ekip.login_end(slot), "running": live.count(slot), "usage": usage.get(email, {})})
+    boxes, cost = {}, {}
+    for day, models in lead_use().items():
+        for period, start in starts.items():
+            if day < start.isoformat(): continue
+            box = boxes.setdefault(period, {"total": [0] * 5, "roles": {}, "models": {}})
+            for model, counts in models.items():
+                for total in (box["total"], box["models"].setdefault(model, [0] * 5)):
+                    for i, value in enumerate(counts): total[i] += value
+                if model in PRICES: cost[period] = cost.get(period, 0) + sum(n * p for n, p in zip(counts, PRICES[model])) / 1e6
+    accounts.append({"slot": 0, "isLead": True, "usesKey": True, "email": "", "needsLogin": not os.path.exists(ekip.LEAD_KEY), "limitsRead": False, "windows": [],
+                     "loginEnds": None, "running": ekip.leads(), "usage": boxes, "cost": {k: round(v, 4) for k, v in cost.items()}})
     print(json.dumps({"version": 1, "generatedAt": int(time.time()), "workers": len(live), "workerLimit": ekip.limit(),
                       "paused": os.path.exists(ekip.DIR + "/DUR"), "accounts": accounts}))
 

@@ -13,6 +13,10 @@ public struct ServerStatus: Codable, Equatable, Sendable {
     public struct Account: Codable, Equatable, Identifiable, Sendable {
         public var slot: Int
         public var isLead: Bool
+        /// Pays per use with an API key, so it has no limits. Missing in answers of an older `ekip-ozet`.
+        var usesKey: Bool?
+        /// Dollars per period, worked out on the server from the lead's own tokens.
+        var cost: [String: Double]?
         public var email: String
         public var needsLogin: Bool
         public var limitsRead: Bool
@@ -21,6 +25,8 @@ public struct ServerStatus: Codable, Equatable, Sendable {
         public var running: Int
         var usage: [String: Usage]
         public var id: Int { slot }
+        public var paysPerUse: Bool { usesKey == true }
+        public func dollars(_ period: Period) -> Double { cost?[period.serverKey] ?? 0 }
 
         public func tokens(_ period: Period) -> Tokens { ServerStatus.tokens(usage[period.serverKey]?.total) }
         /// Largest first. Work whose contract names no role is left out when it is the only entry.

@@ -14,7 +14,9 @@ private let answer = #"{"version":1,"generatedAt":1798653792,"workers":1,"worker
     #expect(limits.windows.map(\.window.remaining) == [98, 60])
     #expect(limits.windows[0].window.resetsAt == Date(timeIntervalSince1970: TimeInterval(TranscriptParser.epoch("2026-12-30T22:30:00Z")!)))
     #expect(worker.daysOfLogin(now: status.readAt) == 3 && worker.daysOfLogin(now: status.readAt.addingTimeInterval(-10 * 86_400)) == nil)
-    #expect(lead.needsLogin && lead.daysOfLogin() == nil)
+    #expect(lead.needsLogin && lead.daysOfLogin() == nil && !lead.paysPerUse)
+    let keyed = try ServerStatus.parse(answer.replacingOccurrences(of: #""slot":4,"isLead":true,"#, with: #""slot":0,"isLead":true,"usesKey":true,"cost":{"today":0.58},"#)).accounts[1]
+    #expect(keyed.paysPerUse && keyed.isLead && keyed.dollars(.today) == 0.58 && keyed.dollars(.all) == 0 && worker.dollars(.today) == 0 && keyed.limits(readAt: status.readAt).windows.isEmpty)
     #expect(throws: AccountError.self) { try ServerStatus.parse("Welcome!") }
     #expect(throws: AccountError.self) { try ServerStatus.parse(answer.replacingOccurrences(of: #""version":1"#, with: #""version":2"#)) }
 }
