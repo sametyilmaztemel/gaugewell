@@ -245,8 +245,13 @@ jobs:
           check() { if "${@:2}"; then echo "ok: $1"; else echo "FAILED: $1"; exit 1; fi; }
           version() { defaults read /Applications/Gaugewell.app/Contents/Info CFBundleShortVersionString; }
           echo "installed: $(version)"
-          /Applications/Gaugewell.app/Contents/MacOS/gaugewell --update &
-          for _ in $(seq 60); do sleep 2; [ "$(version)" = "${GITHUB_REF_NAME#v}" ] && break; done
+          # 1.1.0 can miss its own look for updates when `--update` comes second, so it gets several starts.
+          for _ in $(seq 6); do
+            /Applications/Gaugewell.app/Contents/MacOS/gaugewell --update &
+            for _ in $(seq 10); do sleep 2; [ "$(version)" = "${GITHUB_REF_NAME#v}" ] && break 2; done
+            pkill -x gaugewell || true
+            sleep 2
+          done
           sleep 8
           check "the new version is installed" test "$(version)" = "${GITHUB_REF_NAME#v}"
           check "it runs" pgrep -x gaugewell
