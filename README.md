@@ -25,30 +25,36 @@ Gaugewell sits in the tray or the menu bar. One click shows how many tokens you 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/limits-dark.png">
-  <img src="docs/limits-light.png" alt="Limits of Claude, Codex and OpenCode Go with the share left and the time until they reset" width="420">
+  <img src="docs/limits-light.png" alt="Limits of Claude, Codex and OpenCode Go with the share left and the time until they reset" width="400" align="right">
 </picture>
 
 See what is left of the 5-hour and weekly limits, and when they reset. A bar turns orange when you are on the way to run out early, and red when little is left.
 
 If Claude Code or Codex is already signed in on your computer, its limits appear by themselves. Work and personal accounts stand side by side.
 
+<br clear="both">
+
 ## Every day at a glance
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/chart-dark.png">
-  <img src="docs/chart-light.png" alt="A chart of the last 30 days with the details of one day" width="420">
+  <img src="docs/chart-light.png" alt="A chart of the last 30 days with the details of one day" width="400" align="right">
 </picture>
 
 Look back 7 to 120 days. Point at a day to see what each account used. Older records are counted at the first start, and from then on Gaugewell keeps its own history, because Claude Code deletes its records after a while.
+
+<br clear="both">
 
 ## Down to the model
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/models-dark.png">
-  <img src="docs/models-light.png" alt="One account opened: output, input, cache and the tokens of each model" width="420">
+  <img src="docs/models-light.png" alt="One account opened: output, input, cache and the tokens of each model" width="400" align="right">
 </picture>
 
 Open an account for its output, input, cache and models. Most of a total is usually cache: every turn reads the conversation again.
+
+<br clear="both">
 
 ## What works today
 
