@@ -1,0 +1,465 @@
+use crate::desktop::Desktop;
+use crate::updates::Updates;
+use crate::vault::SystemVault;
+use chrono::{Local, Utc};
+use gaugewell_core::{center::Center, clients::Kind, engine::{Engine, Reading}, pace, paths::Paths, server::{self, Archive, Credit, History, Status}, transcript, Tokens};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager};
+
+/// Between two reads of the server.
+const SERVER_INTERVAL: Duration = Duration::from_secs(300);
+
+/// What the user chose, and what was learned about accounts. Accounts are named by email, or by id while that is unknown.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Settings {
+    pub period: String,
+    pub chart_days: u32,
+    pub shows_chart: bool,
+    pub shows_providers: bool,
+    pub shows_profiles: bool,
+    pub sorts_by_use: bool,
+    /// Beside the icon on macOS: "today", "week", "month", "limit" or "none".
+    pub menu_bar: String,
+    pub names: BTreeMap<String, String>,
+    pub hidden: Vec<String>,
+    pub knows_tray: bool,
+    pub looks_for_updates: bool,
+    /// The version whose start the user has seen. Empty before the first one that kept it.
+    pub last_version: String,
+    /// The SSH host of the worker accounts. Empty turns that part off.
+    pub server_host: String,
+    /// The API credit per host, as the user entered it.
+    pub credits: BTreeMap<String, Credit>,
+    /// Gives closed Claude Desktop profiles the SSH hosts of the main one.
+    pub syncs_ssh: bool,
+    /// Email by account id, kept after a sign-out: use that names only the id must stay with its account.
+    pub known_emails: HashMap<String, String>,
+    /// Emails entered by hand for accounts that nothing else names.
+    pub typed_emails: HashMap<String, String>,
+    /// The account each profile was last seen with.
+    pub profile_accounts: BTreeMap<u32, String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            period: "today".into(), chart_days: 14, shows_chart: true, shows_providers: true, shows_profiles: true, sorts_by_use: false, menu_bar: "today".into(), names: BTreeMap::new(), hidden: vec![],
+            knows_tray: false, looks_for_updates: true, last_version: String::new(), server_host: String::new(), credits: BTreeMap::new(), syncs_ssh: false,
+            known_emails: HashMap::new(), typed_emails: HashMap::new(), profile_accounts: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Server { status: Option<Status>, problem: Option<String>, read_at: Option<Instant>, archive: Archive, archive_problem: Option<String>, can_save: bool }
+
+pub struct App {
+    pub center: Center,
+    pub desktop: Desktop,
+    engine: Mutex<Engine>,
+    reading: Mutex<Option<Reading>>,
+    settings: Mutex<Settings>,
+    /// Why the settings could not be read. They are not saved then.
+    settings_problem: Option<String>,
+    settings_file: PathBuf,
+    server: Mutex<Server>,
+    server_file: PathBuf,
+    scanning: AtomicBool,
+    reading_limits: AtomicBool,
+    reading_server: AtomicBool,
+    scanned_at: Mutex<f64>,
+}
+
+/// Lets go of a flag however the work ends.
+struct Busy<'a>(&'a AtomicBool);
+impl<'a> Busy<'a> { fn take(flag: &'a AtomicBool) -> Option<Busy<'a>> { (!flag.swap(true, Ordering::SeqCst)).then_some(Busy(flag)) } }
+impl Drop for Busy<'_> { fn drop(&mut self) { self.0.store(false, Ordering::SeqCst); } }
+
+fn now() -> f64 { Utc::now().timestamp() as f64 }
+
+impl App {
+    pub fn new(paths: Paths) -> App {
+        let settings_file = paths.data.join("settings.json");
+        let (settings, settings_problem) = match std::fs::read(&settings_file) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Settings::default(), None),
+            Err(error) => (Settings::default(), Some(error.to_string())),
+            Ok(data) => serde_json::from_slice(&data).map_or_else(|e| (Settings::default(), Some(e.to_string())), |s| (s, None)),
+        };
+        let server_file = paths.data.join("servers.json");
+        let mut server = Server { can_save: true, ..Server::default() };
+        match Archive::load(&server_file) {
+            Ok(archive) => server.archive = archive,
+            Err(error) => { server.can_save = false; server.archive_problem = Some(format!("The server history could not be read and was left as it is: {error}")); }
+        }
+        App {
+            center: Center::new(paths.clone(), Box::new(SystemVault)), desktop: Desktop::new(&paths), engine: Mutex::new(Engine::new(paths)), reading: Mutex::new(None),
+            settings: Mutex::new(settings), settings_problem, settings_file, server: Mutex::new(server), server_file,
+            scanning: AtomicBool::new(false), reading_limits: AtomicBool::new(false), reading_server: AtomicBool::new(false), scanned_at: Mutex::new(0.0),
+        }
+    }
+
+    // Settings
+
+    pub fn settings(&self) -> Settings { self.settings.lock().unwrap().clone() }
+
+    /// Changes some settings and saves them all. The lock is held until they are on the disk, so that two changes cannot undo each other.
+    pub fn change_settings(&self, edit: impl FnOnce(&mut Settings)) -> Result<(), String> {
+        let mut settings = self.settings.lock().unwrap();
+        let old = settings.clone();
+        edit(&mut settings);
+        if *settings == old { return Ok(()); }
+        if let Some(problem) = &self.settings_problem { return Err(format!("The settings could not be read and were left as they are: {problem}")); }
+        let data = serde_json::to_vec_pretty(&*settings).map_err(|e| e.to_string())?;
+        gaugewell_core::save_file(&self.settings_file, &data).map_err(|e| format!("The settings could not be saved: {e}"))
+    }
+
+    /// The panel sends only what the user changed.
+    pub fn merge_settings(&self, part: Value) -> Result<(), String> {
+        let Value::Object(part) = part else { return Err("The settings were not understood".into()) };
+        let mut all = json!(self.settings());
+        for (key, value) in part {
+            // The rest is the app's own business.
+            if !["period", "chartDays", "showsChart", "showsProviders", "showsProfiles", "sortsByUse", "menuBar", "names", "hidden", "knowsTray", "looksForUpdates", "lastVersion", "syncsSsh"].contains(&key.as_str()) { continue; }
+            all[key] = value;
+        }
+        let new: Settings = serde_json::from_value(all).map_err(|e| e.to_string())?;
+        self.change_settings(|s| {
+            // Anything learned in between stays.
+            let learned = s.clone();
+            *s = Settings { server_host: learned.server_host, credits: learned.credits, known_emails: learned.known_emails, typed_emails: learned.typed_emails, profile_accounts: learned.profile_accounts, ..new };
+        })
+    }
+
+    /// An email entered for an account that nothing names yet. It also corrects one entered before.
+    pub fn type_email(&self, account: &str, text: &str) -> Result<(), String> {
+        let email = transcript::address(text).ok_or_else(|| format!("This is not an email address: {text}"))?;
+        let reading = self.reading.lock().unwrap();
+        let emails = reading.as_ref().map(|r| r.emails.clone()).unwrap_or_default();
+        drop(reading);
+        let settings = self.settings();
+        let id = if settings.typed_emails.contains_key(account) || !account.contains('@') { account.to_owned() } else {
+            settings.typed_emails.iter().find(|(_, e)| *e == account).map(|(id, _)| id.clone()).ok_or("This account's email is known")?
+        };
+        // Two ids under one email would add their use together.
+        if emails.iter().chain(&settings.known_emails).any(|(other, e)| *other != id && *e == email) { return Err(format!("{email} is already another account.")); }
+        self.change_settings(|s| {
+            s.typed_emails.insert(id, email.clone());
+            *s = moved(s.clone(), &HashMap::from([(account.to_owned(), email)]));
+        })
+    }
+
+    /// The first start, or the first one of a new version.
+    pub fn wants_attention(&self) -> bool {
+        let settings = self.settings.lock().unwrap();
+        !settings.knows_tray || (!settings.last_version.is_empty() && settings.last_version != env!("CARGO_PKG_VERSION"))
+    }
+
+    /// Before the app ends: a waiting sign-in is ended and the history is written.
+    pub fn close(&self) { self.center.close(); self.save(); }
+
+    pub fn save(&self) { if let Ok(mut engine) = self.engine.lock() { let _ = engine.save(); } }
+
+    // Reading
+
+    /// Reads new records every minute, and the limits that are due.
+    pub fn start(app: AppHandle) {
+        std::thread::spawn(move || {
+            app.state::<App>().center.clean();
+            loop { App::refresh(&app, false); App::look_for_updates(&app); std::thread::sleep(Duration::from_secs(60)); }
+        });
+    }
+
+    fn look_for_updates(app: &AppHandle) {
+        let settings = app.state::<App>().settings();
+        // An installation from before this setting remembers its version from now on.
+        if settings.knows_tray && settings.last_version.is_empty() {
+            let _ = app.state::<App>().change_settings(|s| s.last_version = env!("CARGO_PKG_VERSION").into());
+        }
+        if settings.looks_for_updates && app.state::<Updates>().is_due() { tauri::async_runtime::spawn(crate::updates::look(app.clone(), false)); }
+    }
+
+    pub fn refresh(app: &AppHandle, force: bool) {
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            let state = handle.state::<App>();
+            let Some(busy) = Busy::take(&state.reading_limits) else { return };
+            state.center.refresh(force, Utc::now());
+            drop(busy);
+            state.changed(&handle);
+        });
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            let state = handle.state::<App>();
+            if state.read_server(force) { state.changed(&handle); }
+        });
+        App::scan(app);
+    }
+
+    pub fn scan(app: &AppHandle) {
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            let state = handle.state::<App>();
+            let Some(busy) = Busy::take(&state.scanning) else { return };
+            state.changed(&handle);
+            // A signed-in account gives its use that carries no email to its email, also after it is signed out.
+            let linked: HashMap<String, String> = state.center.list().into_iter().filter(|a| a.kind == Kind::Claude).filter_map(|a| Some((a.account_id?, a.name))).collect();
+            let _ = state.change_settings(|s| s.known_emails.extend(linked));
+            let settings = state.settings();
+            let reading = state.engine.lock().unwrap().scan(&settings.known_emails, &settings.typed_emails, &Local::now());
+            state.desktop.look(settings.syncs_ssh);
+            let accounts = state.desktop.accounts();
+            let _ = state.change_settings(|s| learn(s, &reading, &accounts));
+            *state.reading.lock().unwrap() = Some(reading);
+            *state.scanned_at.lock().unwrap() = now();
+            drop(busy);
+            state.changed(&handle);
+        });
+    }
+
+    // Server
+
+    fn history(&self, server: &Server) -> History { server.archive.hosts.get(&self.settings.lock().unwrap().server_host).cloned().unwrap_or_default() }
+
+    /// Keeps the last answer when the server cannot be reached. Returns whether anything was done.
+    fn read_server(&self, force: bool) -> bool {
+        let host = self.settings().server_host;
+        if host.is_empty() || (!force && self.server.lock().unwrap().read_at.is_some_and(|t| t.elapsed() < SERVER_INTERVAL)) { return false; }
+        let Some(_busy) = Busy::take(&self.reading_server) else { return false };
+        let _ = self.ask_server(&host);
+        true
+    }
+
+    fn ask_server(&self, host: &str) -> Result<(), String> {
+        let answer = Status::read(host, None);
+        let mut server = self.server.lock().unwrap();
+        if let Ok(status) = &answer {
+            let history = server.archive.hosts.entry(host.to_owned()).or_default();
+            let before = history.clone();
+            history.merge(status);
+            if *history != before && server.can_save {
+                server.archive_problem = server.archive.save(&self.server_file).err().map(|e| format!("The server history could not be saved: {e}"));
+            }
+        }
+        // The host may have been changed while this one was answering.
+        if self.settings.lock().unwrap().server_host != host { return Err("The server was changed".into()); }
+        server.read_at = Some(Instant::now());
+        match answer {
+            Ok(status) => { server.status = Some(status); server.problem = None; Ok(()) }
+            Err(problem) => { server.problem = Some(problem.message.clone()); Err(problem.message) }
+        }
+    }
+
+    pub fn set_server(&self, text: &str) -> Result<(), String> {
+        let host = text.trim();
+        if !host.is_empty() && !server::is_valid_host(host) { return Err(format!("This is not an SSH host name: {host}")); }
+        if self.settings().server_host == host { return Ok(()); }
+        self.change_settings(|s| s.server_host = host.into())?;
+        let mut server = self.server.lock().unwrap();
+        (server.status, server.problem, server.read_at) = (None, None, None);
+        Ok(())
+    }
+
+    /// Reads the server first, so that what was spent before this moment is not taken off.
+    pub fn set_credit(&self, text: &str) -> Result<(), String> {
+        let amount = Credit::amount(text).ok_or_else(|| format!("This is not an amount in dollars: {text}"))?;
+        let host = self.settings().server_host;
+        self.ask_server(&host).map_err(|e| format!("The balance was not saved, because the server could not be read: {e}"))?;
+        let server = self.server.lock().unwrap();
+        let history = server.archive.hosts.get(&host).cloned().unwrap_or_default();
+        let credit = server.status.as_ref().and_then(|s| Credit::new(amount, now(), s, &history))
+            .ok_or("The balance was not saved, because the server could not say what the API has spent until now. Try again in a minute.")?;
+        drop(server);
+        self.change_settings(|s| { s.credits.insert(host, credit); })
+    }
+
+    pub fn remove_credit(&self) -> Result<(), String> { self.change_settings(|s| { let host = s.server_host.clone(); s.credits.remove(&host); }) }
+
+    // Showing
+
+    pub fn changed(&self, app: &AppHandle) {
+        let _ = app.emit("changed", ());
+        if let Some(tray) = app.tray_by_id("tray") {
+            let _ = tray.set_tooltip(Some(self.tooltip()));
+            #[cfg(target_os = "macos")]
+            let _ = tray.set_title(Some(self.menu_bar()));
+        }
+    }
+
+    /// Everything that is shown: this computer, the workers and the API. Nothing before the first scan.
+    fn total(&self, period: &str) -> Option<i64> {
+        let hidden = self.settings().hidden;
+        let own = self.reading.lock().unwrap().as_ref()?.summary.periods.get(period).into_iter().flatten().filter(|(name, _)| !hidden.contains(name)).fold(Tokens::default(), |mut all, (_, a)| { all += a.tokens; all });
+        let history = self.history(&self.server.lock().unwrap());
+        let today = Local::now().date_naive();
+        Some(own.total() + history.workers(period, today).total() + history.api(period, today).total())
+    }
+
+    fn lowest_limit(&self) -> Option<f64> {
+        let (hidden, now) = (self.settings().hidden, now());
+        self.center.list().iter().filter(|a| a.kind != Kind::Claude || !hidden.contains(&a.name)).filter_map(|a| a.limits.as_ref())
+            // A limit that has reset since the reading says nothing about now.
+            .flat_map(|l| l.windows.iter().filter(move |w| w.resets_at.unwrap_or(l.read_at + w.duration.unwrap_or(f64::INFINITY)) > now)).map(|w| (100.0 - w.used).clamp(0.0, 100.0)).reduce(f64::min)
+    }
+
+    fn tooltip(&self) -> String {
+        let mut text = self.total("today").map_or("Gaugewell".into(), |t| format!("Gaugewell: {} tokens today", short(t)));
+        if let Some(left) = self.lowest_limit() { text += &format!("\nLowest limit: {}% left", left.floor()); }
+        text
+    }
+
+    #[cfg(target_os = "macos")]
+    fn menu_bar(&self) -> String {
+        match self.settings().menu_bar.as_str() {
+            "none" => String::new(),
+            "limit" => self.lowest_limit().map_or(String::new(), |left| format!("{}%", left.floor())),
+            period => self.total(period).map_or(String::new(), short),
+        }
+    }
+
+    pub fn snapshot(&self) -> Value {
+        let now = now();
+        let today = Local::now().date_naive();
+        let linked: Vec<Value> = self.center.list().into_iter().map(|account| {
+            let fast: Vec<bool> = account.limits.iter().flat_map(|l| &l.windows).map(|w| matches!((w.resets_at, w.duration), (Some(r), Some(d)) if pace::is_fast(w.used, r, d, now))).collect();
+            let mut value = json!(account);
+            value["fast"] = json!(fast);
+            value["title"] = json!(account.kind.title());
+            value["usesKey"] = json!(account.kind.uses_key());
+            value
+        }).collect();
+        let settings = self.settings();
+        let reading = self.reading.lock().unwrap();
+        let server = self.server.lock().unwrap();
+        let history = server.archive.hosts.get(&settings.server_host).cloned().unwrap_or_default();
+        let problems: Vec<String> = [reading.as_ref().and_then(|r| r.problem.clone()), self.center.problem(), self.settings_problem.as_ref().map(|p| format!("The settings could not be read: {p}")), server.archive_problem.clone()].into_iter().flatten().collect();
+        let host = (!settings.server_host.is_empty()).then(|| json!({
+            "host": settings.server_host, "status": server.status.as_ref().map(|s| s.view(now)), "problem": server.problem, "periods": history.view(today, server.status.as_ref()), "days": history.chart(today), "hasApi": history.has_api(),
+            "credit": settings.credits.get(&settings.server_host).map(|c| json!({"amount": c.amount, "left": c.left(&history), "enteredAt": c.entered_at})),
+        }));
+        json!({
+            "version": env!("CARGO_PKG_VERSION"), "system": std::env::consts::OS, "now": now, "today": today, "summary": reading.as_ref().map(|r| &r.summary), "linked": linked, "server": host,
+            "desktop": self.desktop.view(reading.as_ref().map(|r| &r.emails)),
+            "settings": settings, "scanning": self.scanning.load(Ordering::SeqCst), "scannedAt": *self.scanned_at.lock().unwrap(), "problems": problems,
+        })
+    }
+}
+
+/// What a scan says about accounts: emails that are now certain, and profiles that have changed their account.
+fn learn(settings: &mut Settings, reading: &Reading, profiles: &[(u32, String)]) {
+    if reading.problem.is_some() && reading.emails.is_empty() { return; }
+    settings.known_emails.extend(reading.proven.clone());
+    let mut emails = reading.emails.clone();
+    // The real email has turned up: what was attached to the typed one follows it.
+    settings.typed_emails.retain(|id, typed| {
+        let Some(real) = emails.get(id).filter(|real| *real != typed).cloned() else { return true };
+        if !emails.values().any(|e| e == typed) { emails.insert(typed.clone(), real); }
+        false
+    });
+    *settings = moved(settings.clone(), &emails);
+    // Signing a profile in to an account that was hidden brings it back.
+    let is_first = settings.profile_accounts.is_empty();
+    for (profile, account) in profiles {
+        let before = settings.profile_accounts.insert(*profile, account.clone());
+        if !is_first && before.as_ref() != Some(account) { settings.hidden.retain(|h| h != account && reading.emails.get(account) != Some(h)); }
+    }
+}
+
+/// What was chosen while only the account id was known follows the account to its email.
+fn moved(mut settings: Settings, emails: &HashMap<String, String>) -> Settings {
+    for (id, email) in emails {
+        if id == email { continue; }
+        if let Some(name) = settings.names.remove(id) { settings.names.entry(email.clone()).or_insert(name); }
+        if settings.hidden.contains(id) {
+            settings.hidden.retain(|a| a != id && a != email);
+            settings.hidden.push(email.clone());
+        }
+    }
+    settings
+}
+
+/// "12.3K", "349M", "1.27B".
+fn short(count: i64) -> String {
+    let value = count as f64;
+    let (number, digits, unit) = match value {
+        v if v < 1_000.0 => return count.to_string(),
+        v if v < 999_500.0 => (v / 1e3, usize::from(v < 99_950.0), "K"),
+        v if v < 999_500_000.0 => (v / 1e6, usize::from(v < 99_950_000.0), "M"),
+        v => (v / 1e9, 2, "B"),
+    };
+    let text = format!("{number:.digits$}");
+    let text = if text.contains('.') { text.trim_end_matches('0').trim_end_matches('.') } else { &text };
+    format!("{text}{unit}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reading(emails: &[(&str, &str)]) -> Reading {
+        let emails: HashMap<String, String> = emails.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        Reading { summary: Default::default(), proven: HashMap::new(), emails, problem: None }
+    }
+    fn app(name: &str) -> (App, PathBuf) {
+        let folder = std::env::temp_dir().join(format!("gaugewell-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        (App::new(Paths::under(&folder)), folder)
+    }
+
+    #[test]
+    fn choices_follow_an_account_to_its_email() {
+        let mut s = Settings { names: [("id".into(), "Work".into())].into(), hidden: vec!["id".into(), "x".into()], ..Settings::default() };
+        learn(&mut s, &reading(&[("id", "a@b.c")]), &[]);
+        assert_eq!((s.names["a@b.c"].as_str(), s.names.len(), s.hidden), ("Work", 1, vec!["x".to_string(), "a@b.c".to_string()]));
+        // The same for an email that was typed and turned out to be another one.
+        let mut s = Settings { names: [("typed@b.c".into(), "Work".into())].into(), typed_emails: [("id".into(), "typed@b.c".into())].into(), ..Settings::default() };
+        learn(&mut s, &reading(&[("id", "real@b.c")]), &[]);
+        assert_eq!((s.names["real@b.c"].as_str(), s.typed_emails.len()), ("Work", 0));
+    }
+
+    #[test]
+    fn a_new_sign_in_shows_a_hidden_account() {
+        let mut s = Settings { hidden: vec!["a@b.c".into(), "d@e.f".into()], ..Settings::default() };
+        let read = reading(&[("one", "a@b.c"), ("two", "d@e.f")]);
+        learn(&mut s, &read, &[(1, "one".into())]);
+        assert_eq!(s.hidden.len(), 2, "the first look changes nothing");
+        learn(&mut s, &read, &[(1, "two".into())]);
+        assert_eq!(s.hidden, ["a@b.c"]);
+    }
+
+    #[test]
+    fn settings_keep_what_the_panel_does_not_send() {
+        let (app, folder) = app("settings");
+        app.change_settings(|s| { s.server_host = "h".into(); s.known_emails.insert("one".into(), "a@b.c".into()); }).unwrap();
+        app.merge_settings(json!({"period": "week", "serverHost": "other", "unknown": 1})).unwrap();
+        let read: Settings = serde_json::from_slice(&std::fs::read(folder.join("Gaugewell/settings.json")).unwrap()).unwrap();
+        assert_eq!((read.period.as_str(), read.server_host.as_str(), read.known_emails.len()), ("week", "h", 1));
+        assert!(app.merge_settings(json!({"chartDays": "x"})).is_err() && app.settings().chart_days == 14);
+        app.type_email("11111111-1111-4111-8111-111111111111", "New@Example.com").unwrap();
+        assert!(app.type_email("22222222-2222-4222-8222-222222222222", "a@b.c").is_err() && app.type_email("x", "nobody").is_err());
+        // It can be corrected, and its account is found by the email it has now.
+        app.type_email("new@example.com", "newer@example.com").unwrap();
+        assert_eq!(app.settings().typed_emails["11111111-1111-4111-8111-111111111111"], "newer@example.com");
+        assert!(app.set_server("-oProxyCommand=x").is_err() && app.set_server(" build-box ").is_ok() && app.settings().server_host == "build-box");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn the_tooltip_works_without_a_history() {
+        let (app, _) = app("tooltip");
+        assert_eq!(app.tooltip(), "Gaugewell");
+        *app.reading.lock().unwrap() = Some(Reading { problem: Some("unreadable".into()), ..reading(&[]) });
+        assert!(app.tooltip().starts_with("Gaugewell: 0 tokens") && !app.reading.is_poisoned());
+    }
+
+    #[test]
+    fn counts_are_shortened() {
+        for (count, text) in [(999, "999"), (1_000, "1K"), (12_340, "12.3K"), (100_000, "100K"), (999_499, "999K"), (999_500, "1M"), (349_000_000, "349M"), (1_270_000_000, "1.27B")] { assert_eq!(short(count), text); }
+    }
+}
