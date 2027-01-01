@@ -1,5 +1,8 @@
 # Changes
 
+## 1.2.1
+- Server: a lead that works with a Claude account instead of an API key is shown as "Lead", with its email and limits. Its tokens count with the other accounts on the server, and the API cost stops growing.
+
 ## 1.2.0
 - Gaugewell for Linux, as a `.deb` for Ubuntu and Debian and as an AppImage for others. Both update themselves. The panel is a normal window there, and the tray menu shows the main numbers.
 - On Linux, tools installed with npm, nvm, Volta or Bun are found.
