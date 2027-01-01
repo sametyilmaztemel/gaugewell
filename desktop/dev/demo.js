@@ -1,0 +1,26 @@
+// Stands in for the app behind the panel.
+{
+const now = Date.now() / 1000, pad = (n) => String(n).padStart(2, "0"), day = (ago) => { const d = new Date(Date.now() - ago * 864e5); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const t = (m) => ({ input: m * 900, output: m * 9000, cacheRead: m * 930000, cacheWrite: m * 60000, messages: m });
+const empty = location.search.includes("empty");
+const names = ["work@example.com", "me@example.com"], days = [];
+for (let i = 119; i >= 0; i--) { if ((i * 7) % 11 > 2) days.push({ day: day(i), account: names[0], tokens: t((i * 37) % 210 + 20) }); if (i < 60 && i % 3) days.push({ day: day(i), account: names[1], tokens: t((i * 53) % 320) }); }
+const plus = (a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, a[k] + b[k]]));
+const period = (count) => { const out = {}; for (const d of days) if (count === null || d.day > day(count)) { const a = out[d.account] ??= { tokens: t(0), models: {} }; a.tokens = plus(a.tokens, d.tokens); a.models["claude-opus-5-6"] = a.tokens; } return out; };
+const windows = (a, b) => [{ title: "5 hours", used: a, resetsAt: now + 9000, duration: 18000 }, { title: "Week", used: b, resetsAt: now + 260000, duration: 604800 }];
+const account = (id, kind, title, name, limits, more) => ({ id, kind, title, name, limits: limits && { plan: null, amounts: [], windows: [], readAt: now - 60, ...limits }, problem: null, needsLogin: false, existing: false, organization: null, usesKey: false, fast: [false, true, false], ...more });
+let state = { version: "0.1.0", now, today: day(0), scanning: false, scannedAt: now, problems: [], settings: { period: "today", chartDays: 14, showsChart: true, sortsByUse: false, names: {}, hidden: [], knowsTray: !empty },
+  summary: empty ? { periods: { today: {}, week: {}, month: {}, all: {} }, days: [] } : { periods: { today: period(1), week: period(7), month: period(30), all: period(null) }, days },
+  linked: empty ? [] : [account("1", "claude", "Claude", names[0], { plan: "Max", windows: windows(37, 64) }, { existing: true }), account("2", "codex", "Codex", "me@example.com", { plan: "Plus", windows: windows(95, 7) }),
+    account("3", "opencodeGo", "OpenCode Go", "OpenCode Go", { windows: [...windows(0, 0), { title: "Month", used: 54, resetsAt: now + 1e6, duration: 2678400 }] }, { usesKey: true, fast: [] }), account("4", "deepseek", "DeepSeek", "DeepSeek", { amounts: [{ title: "Balance", value: 4.2, currency: "USD" }] }, { usesKey: true, problem: "Could not reach DeepSeek" })] };
+let changed = () => {};
+window.__TAURI__ = { event: { listen: (_, f) => { changed = f; } }, core: { invoke: async (name, data) => {
+  if (name === "snapshot") return structuredClone(state);
+  if (name === "set_settings") state.settings = data.settings;
+  if (name === "autostart") state.autostart = data.on;
+  if (name === "add_key") { await new Promise((r) => setTimeout(r, 300)); if (data.key.length < 4) throw "The API key was rejected"; return "OpenRouter"; }
+  if (name === "sign_in") { await new Promise((r) => setTimeout(r, 1500)); throw "Sign-in was not completed"; }
+  if (name === "remove_account") state.linked = state.linked.filter((a) => a.id !== data.id);
+  (window.calls ??= []).push([name, data]);
+} } };
+}
