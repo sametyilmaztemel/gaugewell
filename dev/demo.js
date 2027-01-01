@@ -22,11 +22,13 @@ if (location.search.includes("mac") || location.search.includes("server")) {
 }
 if (location.search.includes("server")) {
   const use = (m) => ({ total: m * 1e6, messages: m, roles: [{ name: "implement", total: m * 6e5 }, { name: "review", total: m * 4e5 }], models: [{ name: "claude-opus-5-6", total: m * 1e6 }] });
-  const w = (slot, email, running, m) => ({ slot, email, running, needsLogin: false, loginDays: slot === 2 ? 3 : null, limits: { windows: windows(20 * slot, 15), amounts: [], readAt: now }, usage: { today: use(m), week: use(m * 4), month: use(m * 9) } });
+  const w = (slot, email, running, m) => ({ slot, email, running, needsLogin: false, loginDays: slot === 2 ? 3 : null, limits: { windows: windows(20 * slot, 15), amounts: [], readAt: now }, fast: [], usage: { today: use(m), week: use(m * 4), month: use(m * 9) } });
   const p = (m, cost) => ({ workers: t(m), api: t(m * 2), apiShown: t(m * 2), cost, models: [{ name: "claude-opus-5-6", total: m * 2e6 }] });
   state.settings.serverHost = "build-box";
   state.server = { host: "build-box", problem: null, hasApi: true, credit: null, periods: { today: p(40, 31), week: p(160, 120), month: p(400, 300), all: p(420, 310) }, days: [{ day: day(0), account: "server:workers", tokens: t(40) }, { day: day(0), account: "server:api", tokens: t(80) }],
     status: { workers: 1, workerLimit: 4, paused: false, accounts: [w(1, names[0], 1, 25), w(2, "w2@example.com", 0, 15)], readAt: now, counts: true, apiRead: true, unpriced: [], lead: { running: 1, needsLogin: false } } };
+  // The lead with an account of its own instead of an API key.
+  if (location.search.includes("lead")) { state.server.status.lead = null; state.server.status.accounts.push({ ...w(0, "lead@example.com", 3, 30), isLead: true }); }
 }
 let changed = () => {};
 window.__TAURI__ = { event: { listen: (_, f) => { changed = f; } }, core: { invoke: async (name, data) => {

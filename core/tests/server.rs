@@ -25,6 +25,14 @@ fn an_answer_is_read() {
 }
 
 #[test]
+fn a_lead_with_an_account_is_one_of_the_accounts() {
+    let text = ANSWER.replace(r#""usesKey":true,"cost":{"today":0.58},"email":"""#, r#""usesKey":false,"cost":{},"email":"lead@example.com""#);
+    let view = Status::parse(&text).unwrap().view(1_798_653_792.0);
+    let of = |i: usize| (view["accounts"][i]["isLead"].as_bool(), view["accounts"][i]["email"].as_str());
+    assert_eq!((of(0), of(1), view["lead"].is_null()), ((Some(false), Some("w@example.com")), (Some(true), Some("lead@example.com")), true));
+}
+
+#[test]
 fn only_host_names_reach_ssh() {
     for host in ["build-box", "me@10.0.0.1", "a.b.ts.net"] { assert!(is_valid_host(host)); }
     for host in ["", "-oProxyCommand=x", "a b", "a;b", "a\nb", "$(x)"] { assert!(!is_valid_host(host)); }

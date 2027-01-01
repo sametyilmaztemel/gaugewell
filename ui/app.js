@@ -80,7 +80,7 @@ const isHidden = (account) => settings().hidden.includes(account);
 const color = (account) => account === WORKERS ? "#a9825a" : account === API ? "#35c9b4" : account === UNKNOWN ? "#8e8e96" : PALETTE[allAccounts().indexOf(account) % PALETTE.length];
 function title(account) {
   if (account === UNKNOWN) return "Unknown account";
-  if (account === WORKERS) return "Workers";
+  if (account === WORKERS) return "Server";
   if (account === API) return "API";
   return settings().names[account] || (account.includes("@") ? account : `New account (${account.slice(0, 4)})`);
 }
@@ -278,8 +278,8 @@ function serverPart(period) {
   const { host, status, problem } = state.server;
   return h("section", { class: "stack" },
     h("div", { class: "head-line" }, h("h2", { class: "cut" }, `Server · ${host}`), status ? h("span", { class: `small ${status.paused ? "warn" : "soft"}` }, status.paused ? "Paused" : `${status.workers} of ${status.workerLimit} workers`) : null),
-    status ? status.accounts.map((a) => worker(a, period)) : problem ? null : h("div", { class: "row small" }, h("span", { class: "spin" }), "Reading the server…"),
-    status && period === "all" ? h("div", { class: "small faint" }, "Each worker's figure covers 30 days. The total above keeps older days too.") : null,
+    status ? [...status.accounts].sort((a, b) => b.isLead - a.isLead).map((a) => worker(a, period)) : problem ? null : h("div", { class: "row small" }, h("span", { class: "spin" }), "Reading the server…"),
+    status && period === "all" ? h("div", { class: "small faint" }, "Each account's figure covers 30 days. The total above keeps older days too.") : null,
     status && !status.counts ? h("div", { class: "small warn" }, "Not in the total yet: install the newer ekip-ozet on the server.") : null,
     problem ? h("div", { class: "small warn" }, problem) : null);
 }
@@ -289,7 +289,7 @@ function worker(account, period) {
   const days = account.loginDays, roles = use.roles.some((r) => r.name !== "other") ? use.roles : [];
   return h("div", { class: "provider stack" },
     h("button", { class: "row head small", "aria-expanded": String(isOpen), onclick: () => { view.worker = isOpen ? null : account.slot; render(); } },
-      h("span", { class: "dot", style: { background: account.running ? "var(--good)" : "var(--fill)" } }), h("span", {}, `Worker ${account.slot}`), h("span", { class: "grow cut soft" }, account.email ? title(account.email) : "Not signed in"), h("span", { class: "number" }, short(use.total)), h("span", { class: "turn" }, "❯")),
+      h("span", { class: "dot", style: { background: account.running ? "var(--good)" : "var(--fill)" } }), h("span", {}, account.isLead ? "Lead" : `Worker ${account.slot}`), h("span", { class: "grow cut soft" }, account.email ? title(account.email) : "Not signed in"), h("span", { class: "number" }, short(use.total)), h("span", { class: "turn" }, "❯")),
     h("div", { class: "inside stack" },
       account.needsLogin ? h("div", { class: "small warn" }, "Sign-in needed on the server") : days !== null ? h("div", { class: "small warn" }, days === 0 ? "The sign-in ends today" : `The sign-in ends in ${days} ${days === 1 ? "day" : "days"}`) : null,
       account.limits ? limits(account) : account.needsLogin ? null : h("div", { class: "small soft" }, "Limits could not be read"),
@@ -307,7 +307,7 @@ function apiPart(period) {
   const low = credit && credit.left <= credit.amount * 0.1;
   return h("section", { class: "stack" },
     h("button", { class: "row head small", "aria-expanded": String(view.api), onclick: () => { view.api = !view.api; render(); } },
-      h("span", { class: "dot", style: { background: lead?.running ? "var(--good)" : "var(--fill)" } }), h("span", {}, "Claude API"), h("span", { class: "grow soft" }, "Lead"), h("span", { class: "number" }, short(sum(use.apiShown))), h("span", { class: "turn" }, "❯")),
+      h("span", { class: "dot", style: { background: lead?.running ? "var(--good)" : "var(--fill)" } }), h("span", {}, "Claude API"), h("span", { class: "grow soft" }, lead ? "Lead" : "Not in use now"), h("span", { class: "number" }, short(sum(use.apiShown))), h("span", { class: "turn" }, "❯")),
     h("div", { class: "inside stack" },
       lead?.needsLogin ? h("div", { class: "small warn" }, "The API key is missing on the server") : null,
       row("Spent", `about ${dollars(use.cost)}`),
@@ -361,7 +361,7 @@ function usagePage() {
     settings().knowsTray ? null : h("div", { class: "card row" }, h("span", { class: "grow" }, state.system === "macos" ? "Gaugewell stays in the menu bar, at the top of the screen." : state.system === "linux" ? "Gaugewell keeps running when you close this window. Open it again from its tray icon or, if your desktop shows none, from the list of apps." : "Gaugewell stays in the tray, next to the clock. If you don't see its icon, look behind the small arrow there."), h("button", { class: "button", onclick: () => change({ knowsTray: true, lastVersion: state.version }) }, "OK")),
     h("header", {}, h("div", { class: "row" }, h("div", { class: "total grow" }, short(sum(total)), h("small", {}, "tokens")), state.scanning ? h("span", { class: "spin" }) : null),
       h("div", { class: "small soft", title: "New: input, output and first writes to the cache. From cache: conversation history that is read again every turn." }, `New ${short(fresh(total))} · From cache ${short(total.cacheRead)}`),
-      server ? h("div", { class: "small soft", title: "The parts of the total: the accounts below, the workers on the server, and what the API key used." }, `${state.system === "macos" ? "Mac" : "This computer"} ${short(sum(own))} · Workers ${short(sum(server.workers))} · API ${short(sum(server.api))}`) : null),
+      server ? h("div", { class: "small soft", title: "The parts of the total: the accounts below, the accounts on the server, and what the API key used." }, `${state.system === "macos" ? "Mac" : "This computer"} ${short(sum(own))} · Server ${short(sum(server.workers))} · API ${short(sum(server.api))}`) : null),
     h("div", { class: "segments" }, PERIODS.map(([id, name]) => h("button", { "aria-pressed": String(id === period), onclick: () => change({ period: id }) }, name))),
     rows.length ? h("section", {}, rows.map((a) => accountRow(a, tokens(a), used[a]?.models ?? {}, largest)))
       : allAccounts().length ? h("div", { class: "small soft" }, accounts.length ? "No use in this period." : "No accounts to show. Turn one on in Settings.")

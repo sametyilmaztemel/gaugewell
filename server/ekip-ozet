@@ -68,14 +68,22 @@ def records():
     os.replace(new, CACHE)
     return found
 
-def lead_use():
-    """API anahtariyla calisan liderin gunluk kullanimi: gun -> model -> [girdi, cikti, okuma, yazma, istek]. Agent SDK oturumlari diske
+def address(folder):
+    """Hesap klasorundeki girisin e-postasi, yoksa bos."""
+    try: return ((json.load(open(f"{ekip.HOME}/.claude-hesap/{folder}/.claude.json")).get("oauthAccount") or {}).get("emailAddress") or "").lower()
+    except (OSError, ValueError, AttributeError): return ""
+
+def lead_use(account=None):
+    """Liderin gunluk kullanimi: gun -> model -> [girdi, cikti, okuma, yazma, istek]. Agent SDK oturumlari diske
     kayit yazmaz, sayilar Omnigent'ten gelir. Omnigent yalnizca toplami verir: her okumada artan kisim o gune yazilir.
-    Ikinci deger: Omnigent eksiksiz okunabildi mi."""
+    account: lider Claude hesabindan calisiyorsa o hesap. Artan kisim o zaman API'ye degil hesaba yazilir.
+    Donen: API gunleri, Omnigent eksiksiz okunabildi mi, hesap -> gunler."""
     complete = True
     try: saved = json.load(open(LEAD_CACHE))
     except (OSError, ValueError): saved = {"seen": {}, "days": {}}
     limit = datetime.datetime.now(ZONE).date() - datetime.timedelta(31)
+    accounts = saved.setdefault("accounts", {})
+    target = accounts.setdefault(account, {}) if account else saved["days"]
     after = None
     for _ in range(20):
         page = ekip.omnigent("/v1/sessions?limit=100" + (f"&after={after}" if after else ""))
@@ -95,23 +103,25 @@ def lead_use():
                 last = old["models"].get(model) or [0] * 4
                 more = [max(0, a - b) for a, b in zip(now, last)]
                 if any(more):
-                    box = saved["days"].setdefault(day.isoformat(), {}).setdefault(model, [0] * 5)
+                    box = target.setdefault(day.isoformat(), {}).setdefault(model, [0] * 5)
                     for i, value in enumerate(more + [1]): box[i] += value
                 old["models"][model] = [max(a, b) for a, b in zip(now, last)]
             old["stamp"] = stamp; saved["seen"][sid] = old
         if not page.get("has_more") or not rows or datetime.datetime.fromtimestamp(rows[-1].get("updated_at") or 0, ZONE).date() < limit: break
         after = rows[-1]["id"]
-    saved["days"] = {d: v for d, v in saved["days"].items() if d >= limit.isoformat()}
+    recent = lambda days: {d: v for d, v in days.items() if d >= limit.isoformat()}
+    saved["days"], saved["accounts"] = recent(saved["days"]), {a: kept for a, days in accounts.items() if (kept := recent(days))}
     # "seen" silinmez: uzun sure sonra yeniden kullanilan oturumun butun gecmisi bir daha sayilirdi.
     new = LEAD_CACHE + f".{os.getpid()}"
     with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as out: json.dump(saved, out)
     os.replace(new, LEAD_CACHE)
-    return saved["days"], complete
+    return saved["days"], complete, saved["accounts"]
 
 def main():
     os.makedirs(ekip.DIR, mode=0o700, exist_ok=True)
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        answers = dict(zip(ekip.SLOTS, pool.map(ekip.usage, ekip.SLOTS)))
+        own = ekip.lead_source() == "hesap"                  # lider Claude hesabindan mi, API kredisinden mi
+        asked = [*ekip.SLOTS, *(["lider"] if own else [])]; answers = dict(zip(asked, pool.map(ekip.usage, asked)))
     files = records()
     today = datetime.datetime.now(ZONE).date()
     starts = {"today": today, "week": today - datetime.timedelta(6), "month": today - datetime.timedelta(29)}
@@ -131,19 +141,31 @@ def main():
                 box = usage.setdefault(email, {}).setdefault(period, {"total": [0] * 5, "roles": {}, "models": {}})
                 for total in (box["total"], box["roles"].setdefault(role, [0] * 5), box["models"].setdefault(model, [0] * 5)):
                     for i, value in enumerate(counts): total[i] += value
+    lead = (address("lider") or "lider") if own else None
+    lead_days, lead_read, lead_accounts = lead_use(lead)
+    for email, days in lead_accounts.items():                 # liderin hesabi da isci hesaplari gibi gun gun gonderilir
+        for day, models in days.items():
+            for model, counts in models.items():
+                box = daily.setdefault(email, {}).setdefault(day, {}).setdefault(model, [0] * 5)
+                for i, value in enumerate(counts): box[i] += value
+                for period, start in starts.items():
+                    if day < start.isoformat(): continue
+                    box = usage.setdefault(email, {}).setdefault(period, {"total": [0] * 5, "roles": {}, "models": {}})
+                    for total in (box["total"], box["roles"].setdefault("other", [0] * 5), box["models"].setdefault(model, [0] * 5)):
+                        for i, value in enumerate(counts): total[i] += value
     live = [slot for _, slot in ekip.workers()]
     accounts = []
-    for slot, label in ekip.SLOTS.items():
-        try: email = ((json.load(open(f"{ekip.HOME}/.claude-hesap/claude-{slot}/.claude.json")).get("oauthAccount") or {}).get("emailAddress") or "").lower()
-        except (OSError, ValueError): email = ""
-        body, error = answers[slot]
+    def frames(body):
         limits = (body or {}).get("rate_limits") or {}
-        windows = [{"id": key, "title": title, "used": limits[key]["utilization"], "resetsAt": limits[key].get("resets_at"), "seconds": seconds}
-                   for key, title, seconds in (("five_hour", "5 hours", 18000), ("seven_day", "Week", 604800)) if (limits.get(key) or {}).get("utilization") is not None]
+        return [{"id": key, "title": title, "used": limits[key]["utilization"], "resetsAt": limits[key].get("resets_at"), "seconds": seconds}
+                for key, title, seconds in (("five_hour", "5 hours", 18000), ("seven_day", "Week", 604800)) if (limits.get(key) or {}).get("utilization") is not None]
+    for slot, label in ekip.SLOTS.items():
+        email = address(f"claude-{slot}")
+        body, error = answers[slot]
+        windows = frames(body)
         accounts.append({"slot": int(slot), "isLead": False, "email": email, "needsLogin": error == "GIRIS GEREKIYOR", "limitsRead": bool(windows),
                          "windows": windows, "loginEnds": ekip.login_end(slot), "running": live.count(slot), "usage": usage.get(email, {})})
     boxes, cost, lead_cost, unpriced = {}, {}, {}, set()
-    lead_days, lead_read = lead_use()
     for day, models in lead_days.items():
         unpriced |= set(models) - set(PRICES)
         lead_cost[day] = round(sum(n * p for m, counts in models.items() if m in PRICES for n, p in zip(counts, PRICES[m])) / 1e6, 4)
@@ -154,8 +176,8 @@ def main():
                 for total in (box["total"], box["models"].setdefault(model, [0] * 5)):
                     for i, value in enumerate(counts): total[i] += value
                 if model in PRICES: cost[period] = cost.get(period, 0) + sum(n * p for n, p in zip(counts, PRICES[model])) / 1e6
-    accounts.append({"slot": 0, "isLead": True, "usesKey": True, "email": "", "needsLogin": not os.path.exists(ekip.LEAD_KEY), "limitsRead": False, "windows": [],
-                     "loginEnds": None, "running": ekip.leads(), "usage": boxes, "cost": {k: round(v, 4) for k, v in cost.items()}})
+    accounts.append({"slot": 0, "isLead": True, "usesKey": not own, "email": address("lider") if own else "", "needsLogin": not (ekip.signed_in("lider") if own else os.path.exists(ekip.LEAD_KEY)),
+                     "limitsRead": bool(frames(answers.get("lider", (None, None))[0])), "windows": frames(answers.get("lider", (None, None))[0]), "loginEnds": ekip.login_end("lider") if own else None, "running": ekip.leads(), "usage": usage.get(lead, {}) if own else boxes, "cost": {} if own else {k: round(v, 4) for k, v in cost.items()}})
     print(json.dumps({"version": 1, "generatedAt": int(time.time()), "workers": len(live), "workerLimit": ekip.limit(),
                       "paused": os.path.exists(ekip.DIR + "/DUR"), "accounts": accounts,
                       "days": {"workers": daily, "api": lead_days}, "apiCost": lead_cost, "apiRead": lead_read, "today": today.isoformat(), "unpriced": sorted(unpriced)}))
