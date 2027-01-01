@@ -1,0 +1,14 @@
+name: Add a tool
+description: Show the limits or tokens of another AI tool
+labels: [provider]
+body:
+  - type: input
+    id: tool
+    attributes: { label: "Which tool and plan?" }
+    validations: { required: true }
+  - type: textarea
+    id: source
+    attributes: { label: "Is there an official command or request that shows what is left?", description: A link to its documentation is best. }
+  - type: checkboxes
+    id: test
+    attributes: { label: Testing, options: [{ label: I have an account and can try a test version }] }
