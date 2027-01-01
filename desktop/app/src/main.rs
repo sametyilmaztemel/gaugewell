@@ -2,6 +2,7 @@
 
 mod panel;
 mod state;
+mod updates;
 mod vault;
 
 use gaugewell_core::{clients::Kind, paths::Paths};
@@ -26,6 +27,7 @@ async fn away<T: Send + 'static>(app: AppHandle, work: impl FnOnce(&App) -> Answ
 #[tauri::command]
 fn snapshot(app: AppHandle, state: State<App>) -> Value {
     let mut value = state.snapshot();
+    value["update"] = serde_json::json!(app.state::<updates::Updates>().status());
     value["autostart"] = app.autolaunch().is_enabled().unwrap_or(false).into();
     value
 }
@@ -54,11 +56,18 @@ fn find_existing(app: AppHandle, state: State<App>) { state.center.restore_exist
 
 #[tauri::command]
 fn set_settings(app: AppHandle, state: State<App>, settings: state::Settings) -> Answer<()> {
-    if settings.knows_tray { panel::introduced(&app); }
+    // The panel that opened by itself has been read.
+    if settings.knows_tray && settings.last_version == env!("CARGO_PKG_VERSION") { panel::introduced(&app); }
     state.set_settings(settings)?;
     state.changed(&app);
     Ok(())
 }
+
+#[tauri::command]
+async fn look_for_update(app: AppHandle) { updates::look(app, true).await; }
+
+#[tauri::command]
+async fn install_update(app: AppHandle) { updates::install(app).await; }
 
 #[tauri::command]
 fn fit(app: AppHandle, height: f64) { panel::fit(&app, height); }
@@ -88,9 +97,11 @@ fn main() {
     if !pinned { builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| panel::show(app, None))); }
     let app = builder
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(App::new(paths))
+        .manage(updates::Updates::default())
         .manage(panel::Panel::new(pinned))
-        .invoke_handler(tauri::generate_handler![snapshot, refresh, add_key, sign_in, cancel_sign_in, remove_account, find_existing, set_settings, fit, hide, autostart, quit])
+        .invoke_handler(tauri::generate_handler![snapshot, refresh, add_key, sign_in, cancel_sign_in, remove_account, find_existing, set_settings, look_for_update, install_update, fit, hide, autostart, quit])
         .setup(move |app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -98,7 +109,8 @@ fn main() {
             tray(&handle)?;
             panel::create(&handle)?;
             // Nobody finds a tray icon that Windows has put behind an arrow, so the first start shows the panel.
-            if pinned || app.state::<App>().is_first_start() { panel::introduce(&handle); }
+            // After an update it says that the new version runs.
+            if pinned || app.state::<App>().wants_attention() { panel::introduce(&handle); }
             App::start(handle);
             Ok(())
         })
@@ -107,7 +119,7 @@ fn main() {
     app.run(|app, event| match event {
         // Without a window the app goes on in the tray.
         RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
-        RunEvent::Exit => { app.state::<App>().center.close(); app.state::<App>().save(); }
+        RunEvent::Exit => app.state::<App>().close(),
         _ => {}
     });
 }

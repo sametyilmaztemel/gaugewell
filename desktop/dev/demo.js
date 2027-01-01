@@ -9,7 +9,9 @@ const plus = (a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, a[k] + b
 const period = (count) => { const out = {}; for (const d of days) if (count === null || d.day > day(count)) { const a = out[d.account] ??= { tokens: t(0), models: {} }; a.tokens = plus(a.tokens, d.tokens); a.models["claude-opus-5-6"] = a.tokens; } return out; };
 const windows = (a, b) => [{ title: "5 hours", used: a, resetsAt: now + 9000, duration: 18000 }, { title: "Week", used: b, resetsAt: now + 260000, duration: 604800 }];
 const account = (id, kind, title, name, limits, more) => ({ id, kind, title, name, limits: limits && { plan: null, amounts: [], windows: [], readAt: now - 60, ...limits }, problem: null, needsLogin: false, existing: false, organization: null, usesKey: false, fast: [false, true, false], ...more });
-let state = { version: "0.1.0", now, today: day(0), scanning: false, scannedAt: now, problems: [], settings: { period: "today", chartDays: 14, showsChart: true, sortsByUse: false, names: {}, hidden: [], knowsTray: !empty },
+const update = { checking: false, version: null, progress: null, installing: false, problem: null, isLatest: false };
+if (location.search.includes("update")) update.version = "9.9.9";
+let state = { version: "0.2.0", update, now, today: day(0), scanning: false, scannedAt: now, problems: [], settings: { period: "today", chartDays: 14, showsChart: true, sortsByUse: false, names: {}, hidden: [], knowsTray: !empty, looksForUpdates: true, lastVersion: location.search.includes("new") ? "0.1.0" : "0.2.0" },
   summary: empty ? { periods: { today: {}, week: {}, month: {}, all: {} }, days: [] } : { periods: { today: period(1), week: period(7), month: period(30), all: period(null) }, days },
   linked: empty ? [] : [account("1", "claude", "Claude", names[0], { plan: "Max", windows: windows(37, 64) }, { existing: true }), account("2", "codex", "Codex", "me@example.com", { plan: "Plus", windows: windows(95, 7) }),
     account("3", "opencodeGo", "OpenCode Go", "OpenCode Go", { windows: [...windows(0, 0), { title: "Month", used: 54, resetsAt: now + 1e6, duration: 2678400 }] }, { usesKey: true, fast: [] }), account("4", "deepseek", "DeepSeek", "DeepSeek", { amounts: [{ title: "Balance", value: 4.2, currency: "USD" }] }, { usesKey: true, problem: "Could not reach DeepSeek" })] };
@@ -21,6 +23,8 @@ window.__TAURI__ = { event: { listen: (_, f) => { changed = f; } }, core: { invo
   if (name === "add_key") { await new Promise((r) => setTimeout(r, 300)); if (data.key.length < 4) throw "The API key was rejected"; return "OpenRouter"; }
   if (name === "sign_in") { await new Promise((r) => setTimeout(r, 1500)); throw "Sign-in was not completed"; }
   if (name === "remove_account") state.linked = state.linked.filter((a) => a.id !== data.id);
+  if (name === "look_for_update") { state.update = { ...update, checking: true }; changed(); await new Promise((r) => setTimeout(r, 400)); state.update = { ...update, isLatest: true }; changed(); }
+  if (name === "install_update") { for (let p = 0; p <= 100; p += 20) { state.update = { ...update, progress: p }; changed(); await new Promise((r) => setTimeout(r, 80)); } state.update = { ...update, installing: true }; changed(); }
   (window.calls ??= []).push([name, data]);
 } } };
 }

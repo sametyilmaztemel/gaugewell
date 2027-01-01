@@ -248,7 +248,8 @@ function usagePage() {
   if (settings().sortsByUse) rows = [...rows].sort((a, b) => sum(tokens(b)) - sum(tokens(a)));
   const largest = Math.max(...rows.map((a) => sum(tokens(a))), 1);
   return [
-    settings().knowsTray ? null : h("div", { class: "card row" }, h("span", { class: "grow" }, "Gaugewell stays in the tray, next to the clock. If you don't see its icon, look behind the small arrow there."), h("button", { class: "button", onclick: () => change({ knowsTray: true }) }, "OK")),
+    updateCard(),
+    settings().knowsTray ? null : h("div", { class: "card row" }, h("span", { class: "grow" }, "Gaugewell stays in the tray, next to the clock. If you don't see its icon, look behind the small arrow there."), h("button", { class: "button", onclick: () => change({ knowsTray: true, lastVersion: state.version }) }, "OK")),
     h("header", {}, h("div", { class: "row" }, h("div", { class: "total grow" }, short(sum(total)), h("small", {}, "tokens")), state.scanning ? h("span", { class: "spin" }) : null),
       h("div", { class: "small soft", title: "New: input, output and first writes to the cache. From cache: conversation history that is read again every turn." }, `New ${short(fresh(total))} · From cache ${short(total.cacheRead)}`)),
     h("div", { class: "segments" }, PERIODS.map(([id, name]) => h("button", { "aria-pressed": String(id === period), onclick: () => change({ period: id }) }, name))),
@@ -259,6 +260,26 @@ function usagePage() {
     settings().showsChart && accounts.length ? chart(accounts) : null,
     providers(),
   ];
+}
+
+/** A newer version, its download, or that it has just been installed. */
+function updateCard() {
+  const { version, progress, installing, problem, checking } = state.update, last = settings().lastVersion;
+  const card = (text, button) => h("div", { class: "card row" }, h("span", { class: "grow" }, text), button);
+  if (installing) return card("Installing the update. Gaugewell starts again by itself.", h("span", { class: "spin" }));
+  if (progress !== null) return card(`Downloading Gaugewell ${version}… ${progress}%`, h("span", { class: "spin" }));
+  if (version) return h("div", { class: "card stack" }, h("div", { class: "row" }, h("span", { class: "grow" }, `Gaugewell ${version} is ready to install.`), h("button", { class: "button", disabled: checking, onclick: () => invoke("install_update") }, "Update")), problem ? h("div", { class: "small warn" }, problem) : null);
+  if (settings().knowsTray && last && last !== state.version) return card(`Gaugewell was updated to ${state.version}.`, h("button", { class: "button", onclick: () => change({ lastVersion: state.version }) }, "OK"));
+  return null;
+}
+
+function updateSettings() {
+  const { checking, version, problem, isLatest, progress, installing } = state.update;
+  const text = checking ? "Looking…" : problem ?? (version ? `Gaugewell ${version} is available.` : isLatest ? "Gaugewell is up to date." : `This is version ${state.version}.`);
+  return h("section", { class: "stack" }, h("h2", {}, "Updates"),
+    h("label", { class: "row" }, h("input", { type: "checkbox", checked: settings().looksForUpdates, onchange: (e) => change({ looksForUpdates: e.target.checked }) }), "Look for updates once a day"),
+    h("div", { class: "row small" }, h("span", { class: `grow ${problem && !checking ? "warn" : "soft"}` }, text),
+      version ? h("button", { class: "button", disabled: checking || progress !== null || installing, onclick: () => { open(false); invoke("install_update"); } }, "Update") : h("button", { class: "button", disabled: checking, onclick: () => invoke("look_for_update") }, "Check for updates")));
 }
 
 function settingsPage() {
@@ -276,6 +297,7 @@ function settingsPage() {
         view.removing === a.id ? h("div", { class: "card small stack" }, h("div", {}, a.existing ? "Take it off the list? You stay signed in to the tool itself." : a.usesKey ? "Delete this API key from this computer?" : "Sign this account out of Gaugewell? Its token history stays."),
           h("div", { class: "row" }, h("button", { class: "button", onclick: () => remove(a.id) }, "Remove"), h("button", { class: "button", onclick: () => { view.removing = null; render(); } }, "Cancel"))) : null)),
       h("button", { class: "link small", onclick: async () => { await invoke("find_existing"); say("Looking for Claude Code and Codex sign-ins on this computer…"); } }, "Look for existing sign-ins again")),
+    updateSettings(),
     h("section", { class: "row small faint" }, h("span", { class: "grow" }, `Gaugewell ${state.version} · not affiliated with Anthropic or OpenAI`), h("button", { class: "button", onclick: () => invoke("quit") }, "Quit")),
   ];
 }
