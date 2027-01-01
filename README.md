@@ -1,16 +1,16 @@
 <div align="center">
 
-<img src="desktop/app/icons/icon.png" alt="" width="96">
+<img src="app/icons/icon.png" alt="" width="96">
 
 # Gaugewell
 
 **Know what your AI coding tools use, and what is left, before they stop you.**
 
 [![Release](https://img.shields.io/github/v/release/sametyilmaztemel/gaugewell?filter=v*&label=release&color=33d4ab)](https://github.com/sametyilmaztemel/gaugewell/releases/latest)
-[![Windows](https://github.com/sametyilmaztemel/gaugewell/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/sametyilmaztemel/gaugewell/actions/workflows/windows.yml)
+[![Build](https://github.com/sametyilmaztemel/gaugewell/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/sametyilmaztemel/gaugewell/actions/workflows/build.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[**Download for Windows**](https://github.com/sametyilmaztemel/gaugewell/releases/latest) · [**Download for macOS**](https://github.com/sametyilmaztemel/gaugewell/releases/tag/mac-v1.0.0) · [Roadmap](https://github.com/sametyilmaztemel/gaugewell/issues/15)
+[**Download for Windows and macOS**](https://github.com/sametyilmaztemel/gaugewell/releases/latest) · [Roadmap](https://github.com/sametyilmaztemel/gaugewell/issues/15)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/panel-dark.png">
@@ -62,18 +62,20 @@ Open an account for its output, input, cache and models. Most of a total is usua
 |---|:-:|:-:|
 | Claude Code tokens by account, model and day | ✓ | ✓ |
 | Claude and Codex limits | ✓ | ✓ |
-| OpenCode Go limits | ✓ | ✓ |
-| OpenRouter and DeepSeek balance | ✓ | ✓ |
-| Updates inside the app | ✓ | |
+| OpenCode Go limits, OpenRouter and DeepSeek balance | ✓ | ✓ |
+| Updates inside the app | ✓ | ✓ |
+| Total beside the icon | | ✓ |
 | Open, close and update several Claude Desktop profiles | | ✓ |
 
-Linux, and one app for all three systems, [come next](https://github.com/sametyilmaztemel/gaugewell/issues/15).
+Linux [comes next](https://github.com/sametyilmaztemel/gaugewell/issues/15).
 
 ## Install
 
-**Windows 10 and 11.** Get the installer from the [newest release](https://github.com/sametyilmaztemel/gaugewell/releases/latest). It needs no administrator. It is not signed for Windows yet, so Windows may say that it protected your PC: choose "More info", then "Run anyway". The icon is next to the clock, often behind the small arrow.
+Get it from the [newest release](https://github.com/sametyilmaztemel/gaugewell/releases/latest). Later versions come by themselves: press Update when the panel offers one.
 
-**macOS 15 and later, Apple silicon.** Get the [app](https://github.com/sametyilmaztemel/gaugewell/releases/tag/mac-v1.0.0) and move it to Applications. It is not notarized yet: open System Settings › Privacy & Security and press "Open Anyway".
+**Windows 10 and 11.** Open the `.exe`. It needs no administrator. It is not signed for Windows yet, so Windows may say that it protected your PC: choose "More info", then "Run anyway". The icon is next to the clock, often behind the small arrow.
+
+**macOS 12 and later.** Open the `.dmg` and move Gaugewell to Applications. It is not notarized yet: open System Settings › Privacy & Security and press "Open Anyway". The icon is in the menu bar.
 
 ## Your data stays yours
 
@@ -82,7 +84,7 @@ Linux, and one app for all three systems, [come next](https://github.com/sametyi
 - Your API keys are in the Credential Manager or the Keychain.
 - It connects to OpenCode, OpenRouter and DeepSeek only if you add a key, and to GitHub to look for updates. There is no account, no server of ours and no tracking.
 
-The details are in the notes for [Windows](desktop/README.md#privacy) and [macOS](mac/README.md#privacy).
+[How Gaugewell works](HOW-IT-WORKS.md) lists every source, every file and every connection.
 
 ## Questions
 
