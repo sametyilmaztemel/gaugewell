@@ -1,7 +1,7 @@
 #!/bin/bash
 # try-update-linux.sh <folder with the older packages> <new version> <folder with the new packages>
 # Lets the older .deb and AppImage update themselves. Used by CI.
-# Needs: xvfb dbus-x11, and libegl1 libgles2 libgl1, which every desktop has and an AppImage does not carry.
+# Needs: xvfb dbus-x11 pkexec, and libegl1 libgles2 libgl1, which every desktop has and an AppImage does not carry.
 set -euo pipefail
 if [ -z "${INSIDE:-}" ]; then INSIDE=1 exec dbus-run-session -- xvfb-run -a "$0" "$@"; fi
 older=$(realpath "$1") version=$2 newer=$(realpath "$3")

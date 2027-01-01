@@ -272,5 +272,5 @@ jobs:
           if [ -z "$older" ]; then echo "There is no older release for Linux yet."; exit 0; fi
           gh release download "$GITHUB_REF_NAME" --pattern '*.deb' --pattern '*.AppImage' --dir newer
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb dbus-x11 libegl1 libgles2 libgl1 > /dev/null
+          sudo apt-get install -y -qq xvfb dbus-x11 pkexec polkitd libegl1 libgles2 libgl1 > /dev/null
           ./dev/try-update-linux.sh older "${GITHUB_REF_NAME#v}" newer
