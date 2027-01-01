@@ -6,26 +6,31 @@ Thank you for looking. Small things can go straight into a pull request. For any
 
 | Folder | What |
 |---|---|
-| `desktop/core` | Counting, limits and accounts, in Rust, without a window |
-| `desktop/app` | Tray, window and updates, with Tauri |
-| `desktop/ui` | The panel, in plain HTML, CSS and JavaScript |
-| `mac` | The macOS app, in Swift. It will move into `desktop` |
+| `core` | Counting, limits, accounts, profiles and server, in Rust, without a window |
+| `app` | Tray or menu bar, window and updates, with Tauri |
+| `ui` | The panel, in plain HTML, CSS and JavaScript |
+| `dev` | Made-up data, pictures, packages and releases |
+
+[HOW-IT-WORKS.md](HOW-IT-WORKS.md) says where the numbers come from.
 
 ## Build and try
 
 You need [Rust](https://rustup.rs) and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```bash
-cd desktop
 cargo test --workspace
 cargo run -p gaugewell -- --pinned
 ```
 
 `--pinned` keeps the panel open. `GAUGEWELL_HOME=/some/folder` starts with an empty computer instead of your own data, and `cargo run --example fixture /some/folder` fills it with made-up records.
 
-To change only the panel, run `python3 -m http.server` in `desktop` and open `/dev/preview.html`. `dev/pictures.sh` takes the pictures for the README again.
+To change only the panel, run `python3 -m http.server` and open `/dev/preview.html`. `?mac` and `?server` show more parts. `dev/pictures.sh` takes the pictures for the README again.
 
-For the macOS app, see [mac/README.md](mac/README.md).
+`dev/package-mac.sh` builds the macOS package.
+
+## Release
+
+Raise the version in `Cargo.toml` and `app/tauri.conf.json`, describe it in `CHANGELOG.md`, and push a tag such as `v1.1.0`. CI builds, tries, signs and publishes it, and then updates an installed older version to it.
 
 ## Rules that keep it trustworthy
 

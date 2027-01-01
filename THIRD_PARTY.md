@@ -1,6 +1,6 @@
 # Third-party code
 
-`mac/Sources/UsageCore/Pace.swift` and its translation `desktop/core/src/pace.rs` come from [OpenUsage](https://github.com/robinebers/openusage). This project is not affiliated with OpenUsage.
+`core/src/pace.rs` comes from [OpenUsage](https://github.com/robinebers/openusage). This project is not affiliated with OpenUsage.
 
 MIT License
 
