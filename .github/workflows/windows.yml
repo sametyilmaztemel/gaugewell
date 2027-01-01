@@ -2,22 +2,28 @@ name: Windows
 on:
   push:
     branches: [main]
+    tags: ["v*"]
+    paths: ["desktop/**", ".github/workflows/windows.yml"]
+  pull_request:
     paths: ["desktop/**", ".github/workflows/windows.yml"]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: gaugewell-${{ github.ref }}
-  cancel-in-progress: true
+  group: windows-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 jobs:
-  windows:
+  build:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: desktop
     steps:
       - uses: actions/checkout@v4
+      - name: Check the version
+        if: github.ref_type == 'tag'
+        run: python dev/release.py "$env:GITHUB_REF_NAME"
       - uses: actions/cache@v4
         with:
           path: |
@@ -25,17 +31,32 @@ jobs:
             ~/.cargo/git
             desktop/target
           key: windows-${{ hashFiles('desktop/Cargo.lock') }}
+          restore-keys: windows-
       - name: Test
         run: cargo test --release --workspace
       - name: Build the installer
+        if: github.ref_type != 'tag'
         working-directory: desktop/app
         run: npx --yes @tauri-apps/cli@2 build --bundles nsis
+      # Only a release is signed for the updater, and only this step sees the key.
+      - name: Build and sign the installer
+        if: github.ref_type == 'tag'
+        working-directory: desktop/app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATE_KEY_PASSWORD }}
+        run: |
+          Set-Content release.json '{"bundle":{"createUpdaterArtifacts":true}}'
+          npx --yes @tauri-apps/cli@2 build --bundles nsis --config release.json
       - name: Build the demo tools
         run: cargo build --release --examples -p gaugewell-core
-      - name: Install, run and uninstall
+      - name: Collect
         run: |
-          $installer = (Get-ChildItem target/release/bundle/nsis/*-setup.exe).FullName
-          ./dev/try-windows.ps1 -Installer $installer -Tools (Resolve-Path target/release/examples) -Out pictures
+          New-Item -ItemType Directory -Force out | Out-Null
+          $version = (Get-Content app/tauri.conf.json -Raw | ConvertFrom-Json).version
+          Copy-Item "target/release/bundle/nsis/Gaugewell_${version}_x64-setup.exe*" out
+      - name: Install, run and uninstall
+        run: ./dev/try-windows.ps1 -Installer (Get-ChildItem out/*-setup.exe).FullName -Tools (Resolve-Path target/release/examples) -Out pictures
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -45,5 +66,47 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Gaugewell-windows
-          path: desktop/target/release/bundle/nsis/*-setup.exe
+          path: desktop/out
           retention-days: 30
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Gaugewell-windows
+          path: out
+      - run: |
+          python3 desktop/dev/release.py "$GITHUB_REF_NAME" out
+          gh release create "$GITHUB_REF_NAME" out/*-setup.exe out/latest.json --verify-tag --latest --title "Gaugewell ${GITHUB_REF_NAME#v}" --notes-file out/notes.md
+
+  update:
+    if: github.ref_type == 'tag'
+    needs: release
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update from the release before this one
+        run: |
+          $all = gh release list --limit 20 --json tagName,publishedAt | ConvertFrom-Json
+          $older = ($all | Where-Object { $_.tagName -match '^v\d' -and $_.tagName -ne $env:GITHUB_REF_NAME } | Sort-Object publishedAt | Select-Object -Last 1).tagName
+          if (-not $older) { 'There is no older release with the updater yet.'; exit 0 }
+          gh release download $older --pattern '*-setup.exe' --dir older
+          ./desktop/dev/try-update.ps1 -Installer (Get-ChildItem older/*-setup.exe).FullName -Version $env:GITHUB_REF_NAME.Substring(1) -Out pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update-pictures
+          path: pictures
+          if-no-files-found: ignore
+          retention-days: 7

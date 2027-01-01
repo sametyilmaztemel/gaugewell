@@ -1,3 +1,4 @@
+use crate::updates::Updates;
 use crate::vault::SystemVault;
 use chrono::{Local, Utc};
 use gaugewell_core::{center::Center, clients::Kind, engine::{Engine, Reading}, pace, paths::Paths};
@@ -21,11 +22,14 @@ pub struct Settings {
     pub names: BTreeMap<String, String>,
     pub hidden: Vec<String>,
     pub knows_tray: bool,
+    pub looks_for_updates: bool,
+    /// The version whose start the user has seen. Empty before the first one that kept it.
+    pub last_version: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { period: "today".into(), chart_days: 14, shows_chart: true, sorts_by_use: false, names: BTreeMap::new(), hidden: vec![], knows_tray: false }
+        Settings { period: "today".into(), chart_days: 14, shows_chart: true, sorts_by_use: false, names: BTreeMap::new(), hidden: vec![], knows_tray: false, looks_for_updates: true, last_version: String::new() }
     }
 }
 
@@ -37,7 +41,6 @@ pub struct App {
     /// Why the settings could not be read. They are not saved then.
     settings_problem: Option<String>,
     settings_file: PathBuf,
-    first_start: bool,
     scanning: AtomicBool,
     reading_limits: AtomicBool,
     scanned_at: Mutex<f64>,
@@ -57,13 +60,19 @@ impl App {
             Ok(data) => serde_json::from_slice(&data).map_or_else(|e| (Settings::default(), Some(e.to_string())), |s| (s, None)),
         };
         App {
-            first_start: !settings_file.exists(),
             center: Center::new(paths.clone(), Box::new(SystemVault)), engine: Mutex::new(Engine::new(paths)), reading: Mutex::new(None),
             settings: Mutex::new(settings), settings_problem, settings_file, scanning: AtomicBool::new(false), reading_limits: AtomicBool::new(false), scanned_at: Mutex::new(0.0),
         }
     }
 
-    pub fn is_first_start(&self) -> bool { self.first_start }
+    /// The first start, or the first one of a new version.
+    pub fn wants_attention(&self) -> bool {
+        let settings = self.settings.lock().unwrap();
+        !settings.knows_tray || (!settings.last_version.is_empty() && settings.last_version != env!("CARGO_PKG_VERSION"))
+    }
+
+    /// Before the app ends: a waiting sign-in is ended and the history is written.
+    pub fn close(&self) { self.center.close(); self.save(); }
 
     pub fn set_settings(&self, settings: Settings) -> Result<(), String> {
         if let Some(problem) = &self.settings_problem { return Err(format!("The settings could not be read and were left as they are: {problem}")); }
@@ -74,7 +83,16 @@ impl App {
 
     /// Reads new records every minute, and the limits that are due.
     pub fn start(app: AppHandle) {
-        std::thread::spawn(move || { app.state::<App>().center.clean(); loop { App::refresh(&app, false); std::thread::sleep(Duration::from_secs(60)); } });
+        std::thread::spawn(move || { app.state::<App>().center.clean(); loop { App::refresh(&app, false); App::look_for_updates(&app); std::thread::sleep(Duration::from_secs(60)); } });
+    }
+
+    fn look_for_updates(app: &AppHandle) {
+        // An installation from before this setting remembers its version from now on.
+        let settings = app.state::<App>().settings.lock().unwrap().clone();
+        if settings.knows_tray && settings.last_version.is_empty() {
+            let _ = app.state::<App>().set_settings(Settings { last_version: env!("CARGO_PKG_VERSION").into(), ..settings.clone() });
+        }
+        if settings.looks_for_updates && app.state::<Updates>().is_due() { tauri::async_runtime::spawn(crate::updates::look(app.clone(), false)); }
     }
 
     pub fn refresh(app: &AppHandle, force: bool) {
