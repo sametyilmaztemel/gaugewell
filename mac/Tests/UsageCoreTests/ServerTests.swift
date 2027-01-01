@@ -57,7 +57,8 @@ private func noon(_ day: String) -> Date { ServerHistory.date(day, istanbul)!.ad
     #expect(read.api(.all).total == 1012 && read.apiModels(.today, now: noon("2027-01-01"), calendar: istanbul).map(\.name) == ["n", "m"])
     #expect(read.cost(.today, now: noon("2027-01-01"), calendar: istanbul) == 2.5 && read.cost(.all) == 3.5)
     #expect(read.cost(on: ServerHistory.date("2026-11-01", istanbul)!, calendar: istanbul) == 1 && read.cost(on: ServerHistory.date("2026-11-02", istanbul)!, calendar: istanbul) == 0)
-    let chart = read.chart(now: noon("2027-01-01"), calendar: istanbul)
+    #expect(read.chart(now: noon("2027-01-01"), calendar: istanbul).map(\.tokens.total) == [1000, 100, 10, 12, 10])
+    let chart = read.chart(now: noon("2027-01-01"), calendar: istanbul, days: 14)
     #expect(chart.map(\.tokens.total) == [100, 10, 12, 10] && chart.last?.account == ServerHistory.workersID)
 }
 

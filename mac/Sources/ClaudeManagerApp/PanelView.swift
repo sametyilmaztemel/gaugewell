@@ -52,7 +52,7 @@ struct PanelView: View {
         }
         .pickerStyle(.segmented).labelsHidden()
         accounts(model.summary)
-        if showsChart { UsageChart(days: model.summary.days + model.serverHistory.chart(), accounts: model.accounts, selected: chartDay).zIndex(1) }
+        if showsChart { UsageChart(allDays: model.summary.days + model.serverHistory.chart(), accounts: model.accounts, selected: chartDay).zIndex(1) }
         if !model.serverHost.isEmpty { ServerView(period: period); APIView(period: period) }
         // A sign-in in progress has its cancel button here.
         if showsProviders || model.pendingLogin != nil { ProvidersView() }
@@ -221,8 +221,10 @@ struct LevelBar: View {
 
 struct UsageChart: View {
     @Environment(AppModel.self) private var model
-    let days: [DayUsage]
+    /// Every day the longest range can show.
+    let allDays: [DayUsage]
     let accounts: [String]
+    @AppStorage("chartRange") private var range = ChartRange.twoWeeks
     /// The day under the pointer.
     @State var selected: Date?
     @State private var popupSize = CGSize.zero
@@ -234,8 +236,18 @@ struct UsageChart: View {
     }
 
     var body: some View {
+        let start = range.start(), days = allDays.filter { $0.day >= start }
         VStack(alignment: .leading, spacing: 4) {
-            Text("Last 14 days").font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Menu(range.title) {
+                    Picker("Chart range", selection: $range) { ForEach(ChartRange.allCases) { Text($0.title).tag($0) } }
+                        .pickerStyle(.inline).labelsHidden()
+                }
+                .menuStyle(.borderlessButton).controlSize(.small).fixedSize().accessibilityLabel("Chart range")
+                Spacer()
+                Text(Format.tokens(days.reduce(0) { $0 + $1.tokens.total })).monospacedDigit().help("Total of the days in the chart")
+            }
+            .font(.caption).foregroundStyle(.secondary)
             Chart(days) { day in
                 BarMark(x: .value("Day", day.day, unit: .day), y: .value("Tokens", day.tokens.total))
                     .foregroundStyle(by: .value("Account", day.account))
@@ -243,9 +255,9 @@ struct UsageChart: View {
             }
             .chartForegroundStyleScale(domain: series, range: series.map { Self.color(model.position($0), account: $0) })
             .chartLegend(.hidden)
-            .chartXScale(domain: Self.range())
+            .chartXScale(domain: start...Self.tomorrow())
             .chartXAxis {
-                AxisMarks(values: .stride(by: .day, count: 3)) { AxisValueLabel(format: .dateTime.day().month(.abbreviated).locale(Format.locale)) }
+                AxisMarks(values: .stride(by: .day, count: range.step)) { AxisValueLabel(format: .dateTime.day().month(.abbreviated).locale(Format.locale)) }
             }
             .chartYAxis {
                 AxisMarks(values: .automatic(desiredCount: 3)) { value in
@@ -288,10 +300,9 @@ struct UsageChart: View {
         return (start + end) / 2
     }
 
-    private static func range() -> ClosedRange<Date> {
+    private static func tomorrow() -> Date {
         let today = Calendar.current.startOfDay(for: Date())
-        let start = Calendar.current.date(byAdding: .day, value: -13, to: today) ?? today
-        return start...(Calendar.current.date(byAdding: .day, value: 1, to: today) ?? today)
+        return Calendar.current.date(byAdding: .day, value: 1, to: today) ?? today
     }
 }
 

@@ -53,7 +53,7 @@ public struct ServerHistory: Codable, Equatable, Sendable {
     }
 
     /// The server's part of the chart, as two accounts of their own.
-    public func chart(now: Date = Date(), calendar: Calendar = .current, days count: Int = 14) -> [DayUsage] {
+    public func chart(now: Date = Date(), calendar: Calendar = .current, days count: Int = ChartRange.longest) -> [DayUsage] {
         let today = calendar.startOfDay(for: now)
         guard let first = calendar.date(byAdding: .day, value: 1 - count, to: today) else { return [] }
         func rows(_ days: [String: [String: [Int]]], _ account: String) -> [DayUsage] {

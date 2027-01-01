@@ -24,6 +24,21 @@ public enum Period: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// How many calendar days the chart shows, including today.
+public enum ChartRange: Int, CaseIterable, Identifiable, Sendable {
+    case week = 7, twoWeeks = 14, month = 30, twoMonths = 60, threeMonths = 90, fourMonths = 120
+    public static let longest = 120
+    public var id: Int { rawValue }
+    public var title: String { "Last \(rawValue) days" }
+    /// Days between two dates on the axis, so that they never touch.
+    public var step: Int { max((rawValue + 4) / 5, 1) }
+
+    public func start(now: Date = Date(), calendar: Calendar = .current) -> Date {
+        let today = calendar.startOfDay(for: now)
+        return calendar.date(byAdding: .day, value: 1 - rawValue, to: today) ?? today
+    }
+}
+
 public struct DayUsage: Identifiable, Equatable, Sendable {
     public var day: Date
     public var account: String
@@ -53,7 +68,7 @@ public struct Summary: Equatable, Sendable {
         return copy
     }
 
-    static func make(ledger: Ledger, accounts: Accounts? = nil, now: Date = Date(), calendar: Calendar = .current, chartDays: Int = 14) -> Summary {
+    static func make(ledger: Ledger, accounts: Accounts? = nil, now: Date = Date(), calendar: Calendar = .current, chartDays: Int = ChartRange.longest) -> Summary {
         struct Best { var entry: Entry; var account: String; var rank: (Int, Double) }
         let accounts = accounts ?? Accounts(ledger: ledger)
         var unique: [UInt64: Best] = [:]
@@ -89,8 +104,11 @@ public struct Summary: Equatable, Sendable {
                 summary.accounts[period, default: [:]][best.account, default: Tokens()] += tokens
                 summary.models[period, default: [:]][best.account, default: [:]][model, default: Tokens()] += tokens
             }
-            if let start = edges.first, time >= start, let next = edges.firstIndex(where: { $0 > time }) {
-                chart[next - 1, default: [:]][best.account, default: Tokens()] += tokens
+            if let start = edges.first, time >= start, let last = edges.last, time < last {
+                // Binary search: this runs for every message.
+                var low = 0, high = edges.count - 1
+                while high - low > 1 { let middle = (low + high) / 2; if edges[middle] <= time { low = middle } else { high = middle } }
+                chart[low, default: [:]][best.account, default: Tokens()] += tokens
             }
         }
         for index in 0..<max(bounds.count - 1, 0) {

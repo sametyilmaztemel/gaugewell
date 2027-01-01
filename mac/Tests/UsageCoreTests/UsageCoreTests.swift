@@ -119,6 +119,26 @@ private struct Home {
     #expect(summary.days.map(\.tokens.output) == [1, 1, 1, 1])
 }
 
+@Test func chartCoversTheLongestRange() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "Europe/Istanbul")!
+    let now = Date(timeIntervalSince1970: TimeInterval(TranscriptParser.epoch("2026-12-30T09:00:00.000Z")!))
+    // The first and the last second of every day, and of the day before the first.
+    let starts = (-1...120).map { calendar.date(byAdding: .day, value: $0, to: ChartRange.fourMonths.start(now: now, calendar: calendar))! }
+    var messages: [ParsedMessage] = []
+    for (index, pair) in zip(starts, starts.dropFirst()).enumerated() {
+        for time in [pair.0.timeIntervalSince1970, pair.1.timeIntervalSince1970 - 1] {
+            messages.append(ParsedMessage(id: fnv1a("\(time)"), time: Int64(time), tokens: Tokens(output: index), model: "m"))
+        }
+    }
+    var ledger = Ledger()
+    ledger.add(ParsedChunk(messages: messages, offset: 1), to: "p/a.jsonl")
+    let days = Summary.make(ledger: ledger, now: now, calendar: calendar).days
+    #expect(days.map(\.day) == Array(starts.dropFirst().dropLast()) && days.map(\.tokens.output) == (1...120).map { $0 * 2 })
+    for range in ChartRange.allCases { #expect(days.filter { $0.day >= range.start(now: now, calendar: calendar) }.count == range.rawValue) }
+    #expect(ChartRange.allCases.map(\.rawValue).max() == ChartRange.longest)
+}
+
 @Test func epochMatchesFoundation() {
     let formatter = ISO8601DateFormatter()
     for stamp in ["2024-02-29T23:59:59Z", "2026-12-30T12:21:41Z", "2027-01-01T00:00:00Z", "2000-03-01T00:00:00Z"] {

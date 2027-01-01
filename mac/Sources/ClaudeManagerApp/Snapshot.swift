@@ -2,14 +2,17 @@ import AppKit
 import SwiftUI
 import UsageCore
 
-/// `ClaudeManager --snapshot file.png [today|week|month|all|settings] [day=0]` draws the panel off screen, for checking the layout.
-/// `day=1` opens yesterday's details in the chart.
+/// `ClaudeManager --snapshot file.png [today|week|month|all|settings] [day=0] [range=14]` draws the panel off screen, for checking the layout.
+/// `day=1` opens yesterday's details in the chart, `range=90` shows that many days.
 @MainActor
 enum Snapshot {
     static func run(to path: String, period: Period?, settings: Bool) {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
-        if let period { UserDefaults.standard.setVolatileDomain(["panelPeriod": period.rawValue], forName: UserDefaults.argumentDomain) }
+        var settingsForNow = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        if let period { settingsForNow["panelPeriod"] = period.rawValue }
+        if let range = CommandLine.arguments.first(where: { $0.hasPrefix("range=") }).flatMap({ Int($0.dropFirst(6)) }) { settingsForNow["chartRange"] = range }
+        UserDefaults.standard.setVolatileDomain(settingsForNow, forName: UserDefaults.argumentDomain)
         let day = CommandLine.arguments.first { $0.hasPrefix("day=") }.flatMap { Int($0.dropFirst(4)) }
             .flatMap { Calendar.current.date(byAdding: .day, value: -$0, to: Calendar.current.startOfDay(for: Date())) }
         let model = AppModel()

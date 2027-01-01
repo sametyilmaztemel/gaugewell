@@ -17,7 +17,7 @@ struct SettingsView: View {
             AccountSettings()
             section("Panel") {
                 Toggle("Most used first", isOn: $sortsByUsage)
-                Toggle("Last 14 days chart", isOn: $showsChart)
+                Toggle("Chart of daily use", isOn: $showsChart)
                 Toggle("Other providers", isOn: $showsProviders)
                 Toggle("Profiles", isOn: $showsProfiles)
             }
