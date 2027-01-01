@@ -1,5 +1,8 @@
 # Changes
 
+## 1.2.2
+- macOS: the app is signed with an Apple certificate and notarized, so it opens without a detour through System Settings. macOS may ask once more for access to saved API keys: choose "Always Allow".
+
 ## 1.2.1
 - Server: a lead that works with a Claude account instead of an API key is shown as "Lead", with its email and limits. Its tokens count with the other accounts on the server, and the API cost stops growing.
 
