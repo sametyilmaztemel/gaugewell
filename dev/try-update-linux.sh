@@ -1,11 +1,12 @@
 #!/bin/bash
 # try-update-linux.sh <folder with the older packages> <new version> <folder with the new packages>
 # Lets the older .deb and AppImage update themselves. Used by CI.
+# Needs: xvfb dbus-x11, and libegl1 libgles2 libgl1, which every desktop has and an AppImage does not carry.
 set -euo pipefail
 if [ -z "${INSIDE:-}" ]; then INSIDE=1 exec dbus-run-session -- xvfb-run -a "$0" "$@"; fi
 older=$(realpath "$1") version=$2 newer=$(realpath "$3")
 check() { if "${@:2}"; then echo "ok: $1"; else echo "FAILED: $1"; tail -n 30 "$GAUGEWELL_HOME/log"; exit 1; fi; }
-soon() { for _ in $(seq 120); do "$@" > /dev/null 2>&1 && return 0; sleep 1; done; return 1; }
+soon() { for _ in $(seq 60); do "$@" > /dev/null 2>&1 && return 0; sleep 1; done; return 1; }
 GAUGEWELL_HOME=$(mktemp -d); export GAUGEWELL_HOME
 # Stands in for the password that a desktop asks for.
 echo 'polkit.addRule(function(a, s) { if (a.id == "org.freedesktop.policykit.exec") return polkit.Result.YES; });' > "$GAUGEWELL_HOME/rules"
