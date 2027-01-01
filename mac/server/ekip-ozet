@@ -12,7 +12,9 @@ ZONE = datetime.timezone(datetime.timedelta(hours=3))
 FIELDS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 VERSION = 2
 LEAD_CACHE = ekip.DIR + "/lider-onbellek.json"
-PRICES = {"claude-opus-5-6": (4, 20, 0.2, 5)}                 # dolar / 1M token: girdi, cikti, onbellek okuma, 5 dk onbellek yazma
+# dolar / 1M token: girdi, cikti, onbellek okuma, 5 dk onbellek yazma. Haiku 5.5: 100 bin tokene kadarki istemlerin fiyati.
+PRICES = {"claude-opus-5-6": (4, 20, 0.2, 5), "claude-opus-5-5": (4, 20, 0.2, 5), "claude-fable-5-2": (8, 40, 0.2, 10),
+          "claude-sonnet-5-6": (2, 10, 0.1, 2.5), "claude-sonnet-5-5": (2, 10, 0.1, 2.5), "claude-haiku-5-5": (0.1, 0.5, 0.01, 0.125)}
 
 def read(path):
     """Bir kayit: e-posta, acan arac, rol ve gun basina [girdi, cikti, okuma, yazma, mesaj]."""
@@ -68,14 +70,16 @@ def records():
 
 def lead_use():
     """API anahtariyla calisan liderin gunluk kullanimi: gun -> model -> [girdi, cikti, okuma, yazma, istek]. Agent SDK oturumlari diske
-    kayit yazmaz, sayilar Omnigent'ten gelir. Omnigent yalnizca toplami verir: her okumada artan kisim o gune yazilir."""
+    kayit yazmaz, sayilar Omnigent'ten gelir. Omnigent yalnizca toplami verir: her okumada artan kisim o gune yazilir.
+    Ikinci deger: Omnigent eksiksiz okunabildi mi."""
+    complete = True
     try: saved = json.load(open(LEAD_CACHE))
     except (OSError, ValueError): saved = {"seen": {}, "days": {}}
     limit = datetime.datetime.now(ZONE).date() - datetime.timedelta(31)
     after = None
     for _ in range(20):
         page = ekip.omnigent("/v1/sessions?limit=100" + (f"&after={after}" if after else ""))
-        if not page: break
+        if not page: complete = False; break
         rows = page.get("data") or []
         for row in rows:
             sid, stamp = row["id"], row.get("updated_at") or 0
@@ -83,7 +87,8 @@ def lead_use():
             old = saved["seen"].get(sid) or {"stamp": 0, "models": {}}
             if row.get("agent_name") != "dev-team-lead" or day < limit or old["stamp"] == stamp and row.get("status") != "running": continue
             body = ekip.omnigent(f"/v1/sessions/{sid}")
-            if not body or body.get("harness") != "claude-sdk": continue
+            if not body: complete = False; continue
+            if body.get("harness") != "claude-sdk": continue
             for model, use in (body.get("usage_by_model") or {}).items():
                 if use.get("input_tokens") is None: continue             # yalnizca iscilerde kullanilan model: token yerine toplam ucret gelir
                 now = [int(use.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")]
@@ -97,11 +102,11 @@ def lead_use():
         if not page.get("has_more") or not rows or datetime.datetime.fromtimestamp(rows[-1].get("updated_at") or 0, ZONE).date() < limit: break
         after = rows[-1]["id"]
     saved["days"] = {d: v for d, v in saved["days"].items() if d >= limit.isoformat()}
-    saved["seen"] = {s: v for s, v in saved["seen"].items() if v["stamp"] >= time.time() - 40 * 86400}
+    # "seen" silinmez: uzun sure sonra yeniden kullanilan oturumun butun gecmisi bir daha sayilirdi.
     new = LEAD_CACHE + f".{os.getpid()}"
     with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as out: json.dump(saved, out)
     os.replace(new, LEAD_CACHE)
-    return saved["days"]
+    return saved["days"], complete
 
 def main():
     os.makedirs(ekip.DIR, mode=0o700, exist_ok=True)
@@ -110,7 +115,7 @@ def main():
     files = records()
     today = datetime.datetime.now(ZONE).date()
     starts = {"today": today, "week": today - datetime.timedelta(6), "month": today - datetime.timedelta(29)}
-    usage = {}
+    usage, daily = {}, {}                                     # daily: e-posta -> gun -> model -> sayilar. Mac bunlari saklar ve ana toplama ekler
     for name, item in files.items():
         parts = name.split("/")
         parent = files.get("/".join(parts[:2]) + ".jsonl", {}) if len(parts) > 2 else {}
@@ -119,6 +124,8 @@ def main():
         role = item["role"] or parent.get("role") or "other"
         for key, counts in item["days"].items():
             day, model = key.split(" ", 1)
+            box = daily.setdefault(email, {}).setdefault(day, {}).setdefault(model, [0] * 5)
+            for i, value in enumerate(counts): box[i] += value
             for period, start in starts.items():
                 if day < start.isoformat(): continue
                 box = usage.setdefault(email, {}).setdefault(period, {"total": [0] * 5, "roles": {}, "models": {}})
@@ -135,8 +142,11 @@ def main():
                    for key, title, seconds in (("five_hour", "5 hours", 18000), ("seven_day", "Week", 604800)) if (limits.get(key) or {}).get("utilization") is not None]
         accounts.append({"slot": int(slot), "isLead": False, "email": email, "needsLogin": error == "GIRIS GEREKIYOR", "limitsRead": bool(windows),
                          "windows": windows, "loginEnds": ekip.login_end(slot), "running": live.count(slot), "usage": usage.get(email, {})})
-    boxes, cost = {}, {}
-    for day, models in lead_use().items():
+    boxes, cost, lead_cost, unpriced = {}, {}, {}, set()
+    lead_days, lead_read = lead_use()
+    for day, models in lead_days.items():
+        unpriced |= set(models) - set(PRICES)
+        lead_cost[day] = round(sum(n * p for m, counts in models.items() if m in PRICES for n, p in zip(counts, PRICES[m])) / 1e6, 4)
         for period, start in starts.items():
             if day < start.isoformat(): continue
             box = boxes.setdefault(period, {"total": [0] * 5, "roles": {}, "models": {}})
@@ -147,6 +157,7 @@ def main():
     accounts.append({"slot": 0, "isLead": True, "usesKey": True, "email": "", "needsLogin": not os.path.exists(ekip.LEAD_KEY), "limitsRead": False, "windows": [],
                      "loginEnds": None, "running": ekip.leads(), "usage": boxes, "cost": {k: round(v, 4) for k, v in cost.items()}})
     print(json.dumps({"version": 1, "generatedAt": int(time.time()), "workers": len(live), "workerLimit": ekip.limit(),
-                      "paused": os.path.exists(ekip.DIR + "/DUR"), "accounts": accounts}))
+                      "paused": os.path.exists(ekip.DIR + "/DUR"), "accounts": accounts,
+                      "days": {"workers": daily, "api": lead_days}, "apiCost": lead_cost, "apiRead": lead_read, "today": today.isoformat(), "unpriced": sorted(unpriced)}))
 
 if __name__ == "__main__": main()

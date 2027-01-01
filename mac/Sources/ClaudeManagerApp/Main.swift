@@ -80,7 +80,7 @@ struct MenuBarLabel: View {
         if period == "limit" {
             if let left = model.lowestRemaining { Text("\(Int(left.rounded(.down)))%") }
         } else if model.reading != nil, let period = Period(rawValue: period) {
-            Text(Format.tokens(model.summary.total(period).total))
+            Text(Format.tokens(model.total(period).total))
         }
     }
 }

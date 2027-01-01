@@ -34,7 +34,7 @@ struct PanelView: View {
         if let reading = model.reading {
             if let version = model.pendingUpdate { UpdateNotice(version: version) }
             if showsSettings { SettingsView() } else { usage(reading) }
-            ForEach([reading.error, model.accountProblem, model.loginNotice, model.notice].compactMap { $0 }, id: \.self) { message in
+            ForEach([reading.error, model.archiveProblem, model.accountProblem, model.loginNotice, model.notice].compactMap { $0 }, id: \.self) { message in
                 Text(message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         } else {
@@ -50,8 +50,8 @@ struct PanelView: View {
         }
         .pickerStyle(.segmented).labelsHidden()
         accounts(model.summary)
-        if showsChart { UsageChart(days: model.summary.days, accounts: model.accounts) }
-        if !model.serverHost.isEmpty { ServerView(period: period) }
+        if showsChart { UsageChart(days: model.summary.days + model.serverHistory.chart(), accounts: model.accounts) }
+        if !model.serverHost.isEmpty { ServerView(period: period); APIView(period: period) }
         // A sign-in in progress has its cancel button here.
         if showsProviders || model.pendingLogin != nil { ProvidersView() }
         // The update notice points to this section.
@@ -59,7 +59,7 @@ struct PanelView: View {
     }
 
     private var header: some View {
-        let total = model.summary.total(period)
+        let total = model.total(period), history = model.serverHistory
         return VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline) {
                 Text(Format.tokens(total.total)).font(.system(size: 28, weight: .semibold, design: .rounded))
@@ -70,6 +70,11 @@ struct PanelView: View {
             Text("New \(Format.tokens(total.fresh)) · From cache \(Format.tokens(total.cacheRead))")
                 .font(.caption).foregroundStyle(.secondary)
                 .help("New: input, output and first writes to the cache. From cache: conversation history that is read again every turn.")
+            if !model.serverHost.isEmpty {
+                Text("Mac \(Format.tokens(model.summary.total(period).total)) · Workers \(Format.tokens(history.workers(period).total)) · API \(Format.tokens(history.api(period).total))")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .help("The parts of the total. Mac: the accounts below. Workers: the accounts on the server. API: what the API key used.")
+            }
         }
     }
 
@@ -217,8 +222,10 @@ struct UsageChart: View {
     let days: [DayUsage]
     let accounts: [String]
 
+    private var series: [String] { accounts + [ServerHistory.workersID, ServerHistory.apiID] }
+
     static func color(_ index: Int, account: String) -> Color {
-        account == Summary.unknown ? .gray : Format.palette[index % Format.palette.count]
+        account == Summary.unknown ? .gray : account == ServerHistory.workersID ? .brown : account == ServerHistory.apiID ? .mint : Format.palette[index % Format.palette.count]
     }
 
     var body: some View {
@@ -228,7 +235,7 @@ struct UsageChart: View {
                 BarMark(x: .value("Day", day.day, unit: .day), y: .value("Tokens", day.tokens.total))
                     .foregroundStyle(by: .value("Account", day.account))
             }
-            .chartForegroundStyleScale(domain: accounts, range: accounts.map { Self.color(model.position($0), account: $0) })
+            .chartForegroundStyleScale(domain: series, range: series.map { Self.color(model.position($0), account: $0) })
             .chartLegend(.hidden)
             .chartXScale(domain: Self.range())
             .chartXAxis {

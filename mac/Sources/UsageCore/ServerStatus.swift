@@ -55,6 +55,23 @@ public struct ServerStatus: Codable, Equatable, Sendable {
     public var workerLimit: Int
     public var paused: Bool
     public var accounts: [Account]
+    /// Tokens per day, which the Mac keeps and adds to its total. Missing in answers of an older `ekip-ozet`, like the ones below.
+    var days: Days?
+    /// Dollars per day, spent with the API key.
+    var apiCost: [String: Double]?
+    /// Models used with the API key whose price the server does not know.
+    public var unpriced: [String]?
+    /// False when the API use could not be read just now, so the figures are older.
+    public var apiRead: Bool?
+    /// The server's current day.
+    public var today: String?
+    public var countsTowardTotal: Bool { days != nil }
+
+    public struct Days: Codable, Equatable, Sendable {
+        /// Account, then day, then model.
+        var workers: [String: [String: [String: [Int]]]]
+        var api: [String: [String: [Int]]]
+    }
     public var readAt: Date { Date(timeIntervalSince1970: generatedAt) }
 
     static func tokens(_ counts: [Int]?) -> Tokens {

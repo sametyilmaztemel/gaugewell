@@ -18,8 +18,11 @@ struct ServerView: View {
             }
             .foregroundStyle(.secondary)
             if let status = model.server {
-                ForEach(status.accounts) { row($0, readAt: status.readAt) }
-                if period == .all { Text("The server figures cover 30 days.").foregroundStyle(.tertiary) }
+                ForEach(status.accounts.filter { !$0.paysPerUse }) { row($0, readAt: status.readAt) }
+                if period == .all { Text("Each worker's figure covers 30 days. The total above keeps older days too.").fixedSize(horizontal: false, vertical: true).foregroundStyle(.tertiary) }
+                if !status.countsTowardTotal {
+                    Text("Not in the total yet: install the newer ekip-ozet on the server.").foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
             } else if model.serverProblem == nil {
                 HStack { ProgressView().controlSize(.mini); Text("Reading the server…") }
             }
@@ -37,7 +40,7 @@ struct ServerView: View {
                 HStack(spacing: 6) {
                     Circle().fill(account.running > 0 ? Color.green : Color.secondary.opacity(0.3)).frame(width: 6, height: 6)
                     Text(account.isLead ? "Lead" : "Worker \(account.slot)")
-                    Text(account.paysPerUse ? "API key" : account.email.isEmpty ? "Not signed in" : model.name(account.email)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    Text(account.email.isEmpty ? "Not signed in" : model.name(account.email)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     Spacer()
                     Text(Format.tokens(tokens.total)).monospacedDigit()
                     Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary).rotationEffect(.degrees(expanded == account.slot ? 90 : 0))
@@ -46,10 +49,9 @@ struct ServerView: View {
             }
             .buttonStyle(.plain)
             Group {
-                if account.needsLogin { Text(account.paysPerUse ? "The API key is missing on the server" : "Sign-in needed on the server").foregroundStyle(.orange) }
+                if account.needsLogin { Text("Sign-in needed on the server").foregroundStyle(.orange) }
                 else if let days = account.daysOfLogin() { Text(days == 0 ? "The sign-in ends today" : "The sign-in ends in \(days) \(days == 1 ? "day" : "days")").foregroundStyle(.orange) }
                 if account.limitsRead { ReadingView(reading: account.limits(readAt: readAt)) }
-                else if account.paysPerUse { if !account.needsLogin { Text("API credit used: about \(account.dollars(period).formatted(.currency(code: "USD").locale(Locale(identifier: "en_US"))))").foregroundStyle(.secondary) } }
                 else if !account.needsLogin { Text("Limits could not be read").foregroundStyle(.secondary) }
                 if expanded == account.slot { details(account) }
             }

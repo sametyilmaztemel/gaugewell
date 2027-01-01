@@ -37,6 +37,10 @@ enum Format {
         return value.formatted(.currency(code: currency).locale(locale))
     }
 
+    static func dollars(_ value: Double) -> String {
+        value.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US")))
+    }
+
     static func model(_ id: String) -> String {
         id.replacingOccurrences(of: "claude-", with: "")
     }

@@ -31,6 +31,14 @@ final class AppModel {
     private(set) var versionNotice: String?
     private(set) var server: ServerStatus?
     private(set) var serverProblem: String?
+    /// What the servers used so far, per day.
+    private var archive = ServerArchive()
+    /// False when the file could not be read, so that it is not overwritten.
+    @ObservationIgnored private var canSaveArchive = false
+    private(set) var archiveProblem: String?
+    /// The API credit per host, as the user entered it.
+    private var credits: [String: APICredit] = [:]
+    private(set) var isSavingCredit = false
     /// The SSH host of the team accounts. Empty turns the section off.
     private(set) var serverHost = UserDefaults.standard.string(forKey: "serverHost") ?? ""
     var notice: String? {
@@ -72,6 +80,7 @@ final class AppModel {
     @ObservationIgnored private var noticeTimer: Task<Void, Never>?
 
     func start() {
+        loadArchive()
         refresh()
         let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
@@ -125,11 +134,68 @@ final class AppModel {
             // The host may have been changed while this one was answering.
             guard host == serverHost else { readServer(force: true); return }
             switch answer {
-            case .success(let status): server = status; serverProblem = nil
+            case .success(let status): server = status; serverProblem = nil; keep(status, of: host)
             case .failure(let error): serverProblem = error.localizedDescription
             }
             nextServerRead = Date().addingTimeInterval(AccountCenter.interval)
         }
+    }
+
+    private func loadArchive() {
+        if let data = UserDefaults.standard.data(forKey: "apiCredits"), let saved = try? JSONDecoder().decode([String: APICredit].self, from: data) { credits = saved }
+        do { archive = try ServerArchive.load(); canSaveArchive = true }
+        catch { archiveProblem = "The server history could not be read and was left as it is: \(error.localizedDescription)" }
+    }
+
+    private func keep(_ status: ServerStatus, of host: String) {
+        let before = archive.hosts[host] ?? ServerHistory()
+        var after = before
+        after.merge(status)
+        guard after != before else { return }
+        archive.hosts[host] = after
+        guard canSaveArchive else { return }
+        do { try archive.save(); archiveProblem = nil }
+        catch { archiveProblem = "The server history could not be saved: \(error.localizedDescription)" }
+    }
+
+    /// Workers and API of the server that is set. Empty without one.
+    var serverHistory: ServerHistory { serverHost.isEmpty ? ServerHistory() : archive.hosts[serverHost] ?? ServerHistory() }
+
+    /// Everything that is shown: this Mac, the workers and the API.
+    func total(_ period: Period) -> Tokens {
+        var sum = summary.total(period)
+        sum += serverHistory.workers(period)
+        sum += serverHistory.api(period)
+        return sum
+    }
+
+    var credit: APICredit? { credits[serverHost] }
+
+    /// Reads the server first, so that what was spent before this moment is not taken off. Returns whether the amount was accepted.
+    func setCredit(_ text: String) async -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines), host = serverHost
+        guard let amount = APICredit.amount(in: text) else { notice = "This is not an amount in dollars: \(text)"; return false }
+        guard !isSavingCredit else { return false }
+        isSavingCredit = true
+        defer { isSavingCredit = false }
+        do {
+            let status = try await Task.detached { try ServerStatus.read(host: host) }.value
+            keep(status, of: host)
+            if host == serverHost { server = status; serverProblem = nil }
+        } catch { notice = "The balance was not saved, because the server could not be read: \(error.localizedDescription)"; return false }
+        guard let status = host == serverHost ? server : nil, let credit = APICredit(amount: amount, status: status, history: archive.hosts[host] ?? ServerHistory()) else {
+            notice = "The balance was not saved, because the server could not say what the API has spent until now. Try again in a minute."
+            return false
+        }
+        credits[host] = credit
+        saveCredits()
+        return true
+    }
+
+    func removeCredit() { credits[serverHost] = nil; saveCredits() }
+
+    private func saveCredits() {
+        if let data = try? JSONEncoder().encode(credits) { UserDefaults.standard.set(data, forKey: "apiCredits") }
     }
 
     var isReadingServerNow: Bool { !serverHost.isEmpty && server == nil && serverProblem == nil }

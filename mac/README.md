@@ -18,10 +18,12 @@ install -m 700 cli/claude-manager ~/.local/bin/claude-manager
 
 ## What it shows
 
+- The total of everything: the accounts on this Mac, the workers on the server and the API key, with each part under it. The menu bar shows the same total.
 - Tokens per account for today, 7 days, 30 days and all records. Click a row for input, output, cache and models.
-- A chart of the last 14 days in the accounts' colours.
+- A chart of the last 14 days in the accounts' colours, with workers in brown and the API in mint.
 - Each Claude account's email, the share left of its 5-hour and weekly limits, and the time until they reset.
-- Server: the Dev Team Lead accounts on an SSH host (a lead that pays with an API key is shown without limits), with their limits, tokens per role and model, running workers, and a warning a week before a sign-in ends.
+- Server: the Dev Team Lead accounts on an SSH host with their limits, tokens per role and model, running workers, and a warning a week before a sign-in ends.
+- Claude API: what the lead's API key used, about what it cost, and about what is left of the balance.
 - Limits of Codex accounts, and OpenRouter and DeepSeek balances.
 - Profiles: which account, which version, and whether it is open, with Open, Close and Update buttons. Update closes every open profile, waits for the installation and opens them again. Nothing is forced to quit.
 - A notice while a Claude update waits. It installs only once every profile has closed, and until then idle windows close by themselves.
@@ -44,7 +46,13 @@ Limits are read every 5 minutes, which spends no tokens. An account that is not 
 
 ## Server accounts
 
-Enter the SSH host under Settings › Server. The app runs `~/.local/bin/ekip-ozet` there every 5 minutes with your own SSH set-up. [server/ekip-ozet](server/ekip-ozet) is that command: it needs the `ekip` tool of the Dev Team Lead beside it. The figures are separate from the total at the top, and sessions that Claude Desktop opened over SSH are left out because the Mac already counts them.
+Enter the SSH host under Settings › Server. The app runs `~/.local/bin/ekip-ozet` there every 5 minutes with your own SSH set-up. [server/ekip-ozet](server/ekip-ozet) is that command: it needs the `ekip` tool of the Dev Team Lead beside it. Its figures are part of the total at the top. Sessions that Claude Desktop opened over SSH are left out because the Mac already counts them. After updating the app, copy the newer `ekip-ozet` to the server too, or the panel says that the server is not in the total yet.
+
+The server keeps about a month. The app keeps the days it has read, so "All" goes on counting older ones. Each worker's own row still covers 30 days at most.
+
+Anthropic has no request for the remaining API balance. Enter the balance from [Billing](https://platform.claude.com/spending/billing) once under "Claude API", and the app takes off what the lead spends from then on. Enter it again after buying credit. The cost is worked out from the lead's tokens and the list prices in `ekip-ozet`, so it is an estimate, and it does not include anything else that uses the same credit.
+
+Omnigent reports only running totals for the lead, so what it used between two reads counts toward the day of the later one. After a night with the Mac asleep, a part of yesterday can show as today.
 
 ## Where the numbers come from
 
@@ -58,13 +66,15 @@ Enter the SSH host under Settings › Server. The app runs `~/.local/bin/ekip-oz
 | Last known limit | `<profile>/plan-usage-history.json` |
 | Claude limits | The `get_usage` request of the `claude` tool |
 | Codex limits | `codex app-server`, `account/rateLimits/read` |
-| Balances | `openrouter.ai/api/v1/key`, `api.deepseek.com/user/balance` |
+| Workers and API on the server | `ekip-ozet`: the records there, and Omnigent for the lead |
+| Claude API balance | The amount you enter, less the lead's cost since then |
+| OpenRouter and DeepSeek balances | `openrouter.ai/api/v1/key`, `api.deepseek.com/user/balance` |
 
 - A message appears on several lines. It is counted once, by its id.
 - When a session moves to another account, its old messages stay with the old one.
 - Subagents count toward the account of their parent session.
 - Sessions that Claude Desktop opens over SSH are included, because their records are copied to the Mac.
-- **Not included:** Claude Code running directly on a server, claude.ai and phone chats.
+- **Not included:** accounts you removed from the panel, Codex tokens, Claude Code on a server other than the one in Settings, claude.ai and phone chats.
 - Most of the total is cache reads: every turn reads the conversation again. The "New" figure leaves them out. Tokens are not the same as the limit percentage.
 
 ## Privacy
@@ -76,6 +86,7 @@ The official tools handle Claude and Codex sign-ins. The app gives each account 
 In `~/Library/Application Support/ClaudeManager/`:
 
 - `hesaplar.json` holds the added accounts' email, id, organization, plan, last limits or balance and last error. It holds no credential.
+- `sunucu.json` holds the server's token counts per day, model and worker email, and the API cost per day.
 - `defter.plist` holds token counts, times, models, session and account ids, emails and record paths. It holds no conversation text, and it stays when Claude deletes old records.
 
 Cookies are not opened. A profile's `config.json` also contains Claude's sign-in cache: the file is parsed in memory and only the account id is kept. `~/.claude.json` and its copies are parsed too, for the account id and email.

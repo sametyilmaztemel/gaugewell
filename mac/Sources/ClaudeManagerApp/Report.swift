@@ -11,7 +11,15 @@ enum Report {
         try? FileManager.default.copyItem(at: UsageEngine.defaultLedgerURL(), to: ledger)
         let reading = await UsageEngine(ledgerURL: ledger).scan()
         var output: [String: [String: Tokens]] = [:]
-        for period in Period.allCases { output[period.rawValue] = reading.summary.accounts[period] ?? [:] }
+        // Read by the app itself every few minutes, so this does not connect to the server.
+        let host = UserDefaults.standard.string(forKey: "serverHost") ?? UserDefaults(suiteName: "com.x13.claude-manager.menubar")?.string(forKey: "serverHost")
+        let server = host.flatMap { (try? ServerArchive.load())?.hosts[$0] }
+        for period in Period.allCases {
+            output[period.rawValue] = reading.summary.accounts[period] ?? [:]
+            guard let server else { continue }
+            output[period.rawValue]?[ServerHistory.workersID] = server.workers(period)
+            output[period.rawValue]?[ServerHistory.apiID] = server.api(period)
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? encoder.encode(output) { Swift.print(String(decoding: data, as: UTF8.self)) }
