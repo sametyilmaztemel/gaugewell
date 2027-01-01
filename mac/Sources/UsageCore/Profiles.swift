@@ -19,7 +19,7 @@ public struct LimitSample: Equatable, Sendable {
     }
 }
 
-/// One Claude Desktop data folder, numbered the way the `claude-manager` command numbers them.
+/// One Claude Desktop data folder, numbered the way the `gaugewell` command numbers them.
 public struct Profile: Identifiable, Equatable, Sendable {
     public var id: Int
     public var folder: String

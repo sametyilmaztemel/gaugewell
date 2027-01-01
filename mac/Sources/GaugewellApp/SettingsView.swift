@@ -26,7 +26,7 @@ struct SettingsView: View {
                     TextField("SSH host, for example my-server", text: $host).textFieldStyle(.roundedBorder).onSubmit { if model.setServer(host) { host = model.serverHost } }
                     Button("Save") { if model.setServer(host) { host = model.serverHost } }.disabled(host == model.serverHost)
                 }
-                Text("Shows the Dev Team Lead accounts on that host. Leave it empty to hide them.")
+                Text("Shows the worker accounts and the API use of that host. Leave it empty to hide them.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             section("General") {
@@ -39,7 +39,7 @@ struct SettingsView: View {
                 HStack {
                     Button("Sync SSH Settings") { model.syncSSH() }.disabled(!ManagerCommand.isInstalled)
                     Spacer()
-                    Button("Quit Claude Manager") { NSApp.terminate(nil) }.disabled(model.desktopStage != nil)
+                    Button("Quit Gaugewell") { NSApp.terminate(nil) }.disabled(model.desktopStage != nil)
                 }
             }
         }

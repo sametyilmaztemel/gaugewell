@@ -1,10 +1,10 @@
 import Foundation
 import UsageCore
 
-/// `ClaudeManager --json` prints the same totals as the panel. Works on a copy of the ledger, never on the real one.
+/// `Gaugewell --json` prints the same totals as the panel. Works on a copy of the ledger, never on the real one.
 enum Report {
     static func print() async {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("claude-manager-\(UUID().uuidString)")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("gaugewell-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let ledger = folder.appendingPathComponent("defter.plist")
@@ -12,7 +12,7 @@ enum Report {
         let reading = await UsageEngine(ledgerURL: ledger).scan()
         var output: [String: [String: Tokens]] = [:]
         // Read by the app itself every few minutes, so this does not connect to the server.
-        let host = UserDefaults.standard.string(forKey: "serverHost") ?? UserDefaults(suiteName: "com.x13.claude-manager.menubar")?.string(forKey: "serverHost")
+        let host = UserDefaults.standard.string(forKey: "serverHost") ?? UserDefaults(suiteName: "app.gaugewell.mac")?.string(forKey: "serverHost")
         let server = host.flatMap { (try? ServerArchive.load())?.hosts[$0] }
         for period in Period.allCases {
             output[period.rawValue] = reading.summary.accounts[period] ?? [:]

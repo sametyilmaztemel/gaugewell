@@ -1,4 +1,4 @@
-# Claude Manager
+# Gaugewell for macOS
 
 A macOS menu bar app that opens several Claude Desktop profiles and shows token use and remaining limits for each account.
 
@@ -10,10 +10,10 @@ Needs macOS 15 or later and the Command Line Tools. Xcode is not required.
 ./script/build.sh --install
 ```
 
-This installs and opens `/Applications/Claude Manager.app`. Opening profiles and syncing SSH settings use the `~/.local/bin/claude-manager` command. If you don't have it:
+This installs and opens `/Applications/Gaugewell.app`. Opening profiles and syncing SSH settings use the `~/.local/bin/gaugewell` command. If you don't have it:
 
 ```bash
-install -m 700 cli/claude-manager ~/.local/bin/claude-manager
+install -m 700 cli/gaugewell ~/.local/bin/gaugewell
 ```
 
 ## What it shows
@@ -82,9 +82,9 @@ Omnigent reports only running totals for the lead, so what it used between two r
 
 The app itself connects only to OpenCode, OpenRouter and DeepSeek, and only if you added a key for it. It runs `ssh` to your server, and only if you entered one. "Check for Updates" reads the latest version number from `downloads.claude.ai`.
 
-The official tools handle Claude and Codex sign-ins. The app gives each account its own folder under `~/Library/Application Support/ClaudeManager/hesaplar/`, checks the tool's signature and does not read the credential. Claude keeps its credential in the Keychain, Codex in `auth.json` in that folder, so don't share the folder. API keys are in the Keychain.
+The official tools handle Claude and Codex sign-ins. The app gives each account its own folder under `~/Library/Application Support/Gaugewell/hesaplar/`, checks the tool's signature and does not read the credential. Claude keeps its credential in the Keychain, Codex in `auth.json` in that folder, so don't share the folder. API keys are in the Keychain.
 
-In `~/Library/Application Support/ClaudeManager/`:
+In `~/Library/Application Support/Gaugewell/`:
 
 - `hesaplar.json` holds the added accounts' email, id, organization, plan, last limits or balance and last error. It holds no credential.
 - `sunucu.json` holds the server's token counts per day, model and worker email, and the API cost per day.
@@ -96,9 +96,9 @@ Cookies are not opened. A profile's `config.json` also contains Claude's sign-in
 
 ```bash
 ./script/test.sh                                   # tests
-.build/release/ClaudeManager --json                # the panel's totals
-.build/release/ClaudeManager --snapshot a.png week # an image of the panel
-.build/release/ClaudeManager --add-claude a@b.com  # lists an account without signing in, while the app is closed
+.build/release/Gaugewell --json                # the panel's totals
+.build/release/Gaugewell --snapshot a.png week # an image of the panel
+.build/release/Gaugewell --add-claude a@b.com  # lists an account without signing in, while the app is closed
 ```
 
-The limit pace calculation comes from [OpenUsage](https://github.com/robinebers/openusage), see [THIRD_PARTY.md](THIRD_PARTY.md).
+The limit pace calculation comes from [OpenUsage](https://github.com/robinebers/openusage), see [THIRD_PARTY.md](../THIRD_PARTY.md).

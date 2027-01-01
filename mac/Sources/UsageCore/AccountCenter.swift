@@ -2,7 +2,7 @@ import Foundation
 
 /// Signs accounts in and out and reads their limits. One tool runs at a time.
 public actor AccountCenter {
-    private let queue = DispatchSerialQueue(label: "com.x13.claude-manager.accounts", qos: .utility)
+    private let queue = DispatchSerialQueue(label: "app.gaugewell.accounts", qos: .utility)
     public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     public static let interval: TimeInterval = 300

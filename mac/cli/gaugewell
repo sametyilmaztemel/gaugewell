@@ -252,7 +252,7 @@ def main():
 
         if not target.is_dir():
             print("ERROR: Profile does not exist.")
-            print(f"Create it using: claude-manager create {number}")
+            print(f"Create it using: gaugewell create {number}")
             return 1
 
         if number == 1:
@@ -346,9 +346,9 @@ def main():
         return 0
 
     print("Usage:")
-    print("  claude-manager list")
-    print("  claude-manager create <number>")
-    print("  claude-manager open <number>")
+    print("  gaugewell list")
+    print("  gaugewell create <number>")
+    print("  gaugewell open <number>")
     return 1
 
 if __name__ == "__main__":

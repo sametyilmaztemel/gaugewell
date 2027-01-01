@@ -76,7 +76,7 @@ enum CodexClient {
         var request: [String: Any] = ["id": 2, "method": method]
         request["params"] = parameters
         let answer = session.ask(["app-server"], send: [
-            ["id": 1, "method": "initialize", "params": ["clientInfo": ["name": "claude-manager", "version": "0.3.0"]]],
+            ["id": 1, "method": "initialize", "params": ["clientInfo": ["name": "gaugewell", "version": "1.0.0"]]],
             ["method": "initialized"], request,
         ], timeout: 45) { ($0["id"] as? NSNumber)?.intValue == 2 }
         if let result = answer?["result"] as? [String: Any] { return result }

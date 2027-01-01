@@ -42,9 +42,9 @@ extension Process {
     }
 }
 
-/// The existing `claude-manager` command stays the only code that opens profiles and copies SSH settings.
+/// The existing `gaugewell` command stays the only code that opens profiles and copies SSH settings.
 public enum ManagerCommand {
-    public static let path = NSHomeDirectory() + "/.local/bin/claude-manager"
+    public static let path = NSHomeDirectory() + "/.local/bin/gaugewell"
     static let app = "/Applications/Claude.app/Contents/MacOS/Claude"
     public static var isInstalled: Bool { FileManager.default.fileExists(atPath: path) }
 

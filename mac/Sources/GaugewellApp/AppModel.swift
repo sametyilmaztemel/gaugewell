@@ -511,7 +511,7 @@ final class AppModel {
             let result = await Task.detached { action() }.value
             if let result, result.status == 0 { notice = success }
             else {
-                let detail = result?.output.split(separator: "\n").last.map(String.init) ?? "claude-manager could not run"
+                let detail = result?.output.split(separator: "\n").last.map(String.init) ?? "the gaugewell command could not run"
                 notice = "\(failure): \(detail)"
             }
             refresh()

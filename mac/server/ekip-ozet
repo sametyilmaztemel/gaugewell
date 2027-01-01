@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ekip-ozet: Dev Team Lead hesaplarinin limit ve token ozeti, JSON. Claude Manager SSH ile okur.
+"""ekip-ozet: Dev Team Lead hesaplarinin limit ve token ozeti, JSON. Gaugewell SSH ile okur.
 Konusma metni, anahtar ya da dosya yolu yazdirmaz. Claude Desktop'in SSH oturumlari sayilmaz: onlari Mac zaten sayiyor."""
 import concurrent.futures, datetime, glob, importlib.machinery, importlib.util, json, os, re, sys, time
 

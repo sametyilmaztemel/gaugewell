@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UsageCore
 
-/// `ClaudeManager --snapshot file.png [today|week|month|all|settings] [day=0] [range=14]` draws the panel off screen, for checking the layout.
+/// `Gaugewell --snapshot file.png [today|week|month|all|settings] [day=0] [range=14]` draws the panel off screen, for checking the layout.
 /// `day=1` opens yesterday's details in the chart, `range=90` shows that many days.
 @MainActor
 enum Snapshot {

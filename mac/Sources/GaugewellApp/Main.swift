@@ -22,12 +22,12 @@ enum Main {
             let settings = CommandLine.arguments.contains("settings")
             MainActor.assumeIsolated { Snapshot.run(to: CommandLine.arguments[flag + 1], period: period, settings: settings) }
         } else {
-            ClaudeManagerApp.main()
+            GaugewellApp.main()
         }
     }
 }
 
-struct ClaudeManagerApp: App {
+struct GaugewellApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
@@ -76,7 +76,7 @@ struct MenuBarLabel: View {
 
     var body: some View {
         Image(systemName: model.pendingUpdate == nil ? "chart.bar.fill" : "arrow.down.circle.fill")
-            .accessibilityLabel(model.pendingUpdate == nil ? "Claude Manager" : "Claude Manager, a Claude update is waiting")
+            .accessibilityLabel(model.pendingUpdate == nil ? "Gaugewell" : "Gaugewell, a Claude update is waiting")
         if period == "limit" {
             if let left = model.lowestRemaining { Text("\(Int(left.rounded(.down)))%") }
         } else if model.reading != nil, let period = Period(rawValue: period) {

@@ -23,7 +23,7 @@ public actor UsageEngine {
     }
 
     // Scans block their thread, so they stay off Swift's shared pool.
-    private let queue = DispatchSerialQueue(label: "com.x13.claude-manager.scan", qos: .utility)
+    private let queue = DispatchSerialQueue(label: "app.gaugewell.scan", qos: .utility)
     public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     private let projects: String
@@ -42,7 +42,7 @@ public actor UsageEngine {
     }
 
     public static func defaultLedgerURL(home: String = NSHomeDirectory()) -> URL {
-        URL(fileURLWithPath: home + "/Library/Application Support/ClaudeManager/defter.plist")
+        URL(fileURLWithPath: home + "/Library/Application Support/Gaugewell/defter.plist")
     }
 
     /// `emails` names accounts by id from evidence, `typed` from what the user entered.

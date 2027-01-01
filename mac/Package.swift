@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "ClaudeManager",
+    name: "Gaugewell",
     platforms: [.macOS(.v15)],
-    products: [.executable(name: "ClaudeManager", targets: ["ClaudeManagerApp"])],
+    products: [.executable(name: "Gaugewell", targets: ["GaugewellApp"])],
     targets: [
         .target(name: "UsageCore", swiftSettings: [.swiftLanguageMode(.v5)]),
-        .executableTarget(name: "ClaudeManagerApp", dependencies: ["UsageCore"],
+        .executableTarget(name: "GaugewellApp", dependencies: ["UsageCore"],
                           swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "UsageCoreTests", dependencies: ["UsageCore"],
                     swiftSettings: [.swiftLanguageMode(.v5)]),

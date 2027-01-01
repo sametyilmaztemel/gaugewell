@@ -96,7 +96,7 @@ public struct ServerArchive: Codable, Sendable {
     public init() {}
 
     public static func defaultURL(home: String = NSHomeDirectory()) -> URL {
-        URL(fileURLWithPath: home + "/Library/Application Support/ClaudeManager/sunucu.json")
+        URL(fileURLWithPath: home + "/Library/Application Support/Gaugewell/sunucu.json")
     }
 
     /// A file that cannot be read is moved aside, never overwritten.

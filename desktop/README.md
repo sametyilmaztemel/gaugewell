@@ -40,4 +40,4 @@ python3 -m http.server                      # then open /dev/preview.html: the p
 
 `GAUGEWELL_HOME` puts everything under one folder, for trying the app without your own data. `core` counts and reads limits, `app` is the tray and the window, `ui` is the panel. CI builds the installer, installs it on Windows, runs it with made-up data and takes pictures.
 
-The limit pace calculation comes from [OpenUsage](https://github.com/robinebers/openusage), see [THIRD_PARTY.md](THIRD_PARTY.md).
+The limit pace calculation comes from [OpenUsage](https://github.com/robinebers/openusage), see [THIRD_PARTY.md](../THIRD_PARTY.md).
