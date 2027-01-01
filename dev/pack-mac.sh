@@ -11,6 +11,8 @@ import sys, tarfile
 entries = tarfile.open(sys.argv[1]).getmembers()
 assert entries[0].isdir() and entries[0].name == "Gaugewell.app", entries[0].name
 assert not [e.name for e in entries if e.name.split("/")[-1].startswith("._")]
+# Every user of the Mac has to be able to open it.
+assert all(e.mode & 0o055 == 0o055 if e.isdir() or e.mode & 0o100 else e.mode & 0o044 == 0o044 for e in entries), [oct(e.mode) for e in entries]
 P
 stage=$(mktemp -d)
 ditto "$app" "$stage/Gaugewell.app"

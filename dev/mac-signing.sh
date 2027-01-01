@@ -16,6 +16,7 @@ store)
   cer=$2 p8=$3 issuer=$4
   id=$(basename "$p8" | sed -nE 's/^AuthKey_([A-Z0-9]+)\.p8$/\1/p')
   [ -n "$id" ] || { echo "The key file must keep its name, AuthKey_….p8"; exit 1; }
+  p8=$(cd "$(dirname "$p8")" && pwd)/$(basename "$p8")
   work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
   openssl x509 -inform DER -in "$cer" -out "$work/id.pem"
   openssl x509 -in "$work/id.pem" -noout -subject | grep -q "Developer ID Application" || { echo "This is not a Developer ID Application certificate"; exit 1; }
@@ -24,7 +25,8 @@ store)
   xcrun notarytool history --key "$p8" --key-id "$id" --issuer "$issuer" > /dev/null || { echo "Apple did not accept the key file or the issuer id"; exit 1; }
   echo "ok: Apple accepts the key for notarization"
   openssl rand -hex 24 > "$work/password"
-  openssl pkcs12 -export -inkey "$key" -in "$work/id.pem" -name "Gaugewell Developer ID" -passout "file:$work/password" -out "$work/id.p12"
+  # The system's own openssl and older algorithms: macOS refuses the newer ones. The random password protects the file.
+  /usr/bin/openssl pkcs12 -export -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -macalg sha1 -inkey "$key" -in "$work/id.pem" -name "Gaugewell Developer ID" -passout "file:$work/password" -out "$work/id.p12"
   cd "$(dirname "$0")/.."
   base64 -i "$work/id.p12" | gh secret set MAC_CERTIFICATE
   tr -d '\n' < "$work/password" | gh secret set MAC_CERTIFICATE_PASSWORD
