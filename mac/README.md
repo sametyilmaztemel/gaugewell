@@ -20,7 +20,7 @@ install -m 700 cli/claude-manager ~/.local/bin/claude-manager
 
 - The total of everything: the accounts on this Mac, the workers on the server and the API key, with each part under it. The menu bar shows the same total.
 - Tokens per account for today, 7 days, 30 days and all records. Click a row for input, output, cache and models.
-- A chart of the last 14 days in the accounts' colours, with workers in brown and the API in mint.
+- A chart of the last 14 days in the accounts' colours, with workers in brown and the API in mint. Point at a day for what each of them used.
 - Each Claude account's email, the share left of its 5-hour and weekly limits, and the time until they reset.
 - Server: the Dev Team Lead accounts on an SSH host with their limits, tokens per role and model, running workers, and a warning a week before a sign-in ends.
 - Claude API: what the lead's API key used, about what it cost, and about what is left of the balance.

@@ -10,6 +10,8 @@ struct PanelView: View {
     @AppStorage("showsProviders") private var showsProviders = true
     @AppStorage("showsProfiles") private var showsProfiles = true
     @State var showsSettings = false
+    /// The day whose details are open in the chart from the start, for drawing them off screen.
+    var chartDay: Date?
     @State private var expanded: String?
     @State private var contentHeight: CGFloat = 0
 
@@ -50,7 +52,7 @@ struct PanelView: View {
         }
         .pickerStyle(.segmented).labelsHidden()
         accounts(model.summary)
-        if showsChart { UsageChart(days: model.summary.days + model.serverHistory.chart(), accounts: model.accounts) }
+        if showsChart { UsageChart(days: model.summary.days + model.serverHistory.chart(), accounts: model.accounts, selected: chartDay).zIndex(1) }
         if !model.serverHost.isEmpty { ServerView(period: period); APIView(period: period) }
         // A sign-in in progress has its cancel button here.
         if showsProviders || model.pendingLogin != nil { ProvidersView() }
@@ -221,6 +223,9 @@ struct UsageChart: View {
     @Environment(AppModel.self) private var model
     let days: [DayUsage]
     let accounts: [String]
+    /// The day under the pointer.
+    @State var selected: Date?
+    @State private var popupSize = CGSize.zero
 
     private var series: [String] { accounts + [ServerHistory.workersID, ServerHistory.apiID] }
 
@@ -234,6 +239,7 @@ struct UsageChart: View {
             Chart(days) { day in
                 BarMark(x: .value("Day", day.day, unit: .day), y: .value("Tokens", day.tokens.total))
                     .foregroundStyle(by: .value("Account", day.account))
+                    .opacity(selected == nil || selected == day.day ? 1 : 0.4)
             }
             .chartForegroundStyleScale(domain: series, range: series.map { Self.color(model.position($0), account: $0) })
             .chartLegend(.hidden)
@@ -247,14 +253,88 @@ struct UsageChart: View {
                     AxisValueLabel { if let count = value.as(Double.self) { Text(Format.tokens(Int(count))) } }
                 }
             }
+            .chartOverlay { chart in
+                GeometryReader { space in
+                    if let plot = chart.plotFrame.map({ space[$0] }) {
+                        Rectangle().fill(.clear).contentShape(Rectangle())
+                            .onContinuousHover { phase in
+                                switch phase {
+                                case .active(let point): selected = day(at: point.x - plot.minX, in: plot, chart)
+                                case .ended: selected = nil
+                                }
+                            }
+                        if let selected, let middle = middle(of: selected, chart) {
+                            // Above the bars, so that they stay visible, and never past the panel's sides.
+                            DayPopup(day: selected, usage: days.filter { $0.day == selected })
+                                .onGeometryChange(for: CGSize.self) { $0.size } action: { popupSize = $0 }
+                                .offset(x: min(max(plot.minX + middle - popupSize.width / 2, 0), max(space.size.width - popupSize.width, 0)), y: -popupSize.height - 4)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                }
+            }
             .frame(height: 90)
         }
+    }
+
+    private func day(at x: CGFloat, in plot: CGRect, _ chart: ChartProxy) -> Date? {
+        guard x >= 0, x < plot.width, let date: Date = chart.value(atX: x) else { return nil }
+        return Calendar.current.startOfDay(for: date)
+    }
+
+    private func middle(of day: Date, _ chart: ChartProxy) -> CGFloat? {
+        guard let start = chart.position(forX: day), let next = Calendar.current.date(byAdding: .day, value: 1, to: day),
+              let end = chart.position(forX: next) else { return nil }
+        return (start + end) / 2
     }
 
     private static func range() -> ClosedRange<Date> {
         let today = Calendar.current.startOfDay(for: Date())
         let start = Calendar.current.date(byAdding: .day, value: -13, to: today) ?? today
         return start...(Calendar.current.date(byAdding: .day, value: 1, to: today) ?? today)
+    }
+}
+
+/// What each account, the workers and the API used on one day.
+struct DayPopup: View {
+    @Environment(AppModel.self) private var model
+    let day: Date
+    let usage: [DayUsage]
+
+    var body: some View {
+        let total = usage.reduce(into: Tokens()) { $0 += $1.tokens }
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(day.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).locale(Format.locale)))
+                Spacer()
+                Text(Format.tokens(total.total)).monospacedDigit()
+            }
+            .fontWeight(.semibold)
+            if usage.isEmpty { Text("No use").foregroundStyle(.secondary) } else {
+                Text("New \(Format.tokens(total.fresh)) · From cache \(Format.tokens(total.cacheRead))").foregroundStyle(.secondary)
+                Divider()
+                ForEach(usage.sorted { ($0.tokens.total, $1.account) > ($1.tokens.total, $0.account) }) { row in
+                    HStack(spacing: 6) {
+                        Circle().fill(UsageChart.color(model.position(row.account), account: row.account)).frame(width: 6, height: 6)
+                        Text(name(row.account)).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 8)
+                        Text(Format.tokens(row.tokens.total)).monospacedDigit()
+                    }
+                }
+            }
+        }
+        .font(.caption).padding(8).frame(width: 240)
+        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
+        .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+    }
+
+    private func name(_ account: String) -> String {
+        switch account {
+        case ServerHistory.workersID: "Workers"
+        case ServerHistory.apiID: "API · about \(Format.dollars(model.serverHistory.cost(on: day)))"
+        default: model.name(account)
+        }
     }
 }
 

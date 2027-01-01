@@ -47,6 +47,11 @@ public struct ServerHistory: Codable, Equatable, Sendable {
         Self.days(apiCost, period, now, calendar).reduce(0) { $0 + $1.1 }
     }
 
+    /// Dollars on the day that starts at `day`.
+    public func cost(on day: Date, calendar: Calendar = .current) -> Double {
+        apiCost.reduce(0) { $0 + (Self.date($1.key, calendar) == day ? $1.value : 0) }
+    }
+
     /// The server's part of the chart, as two accounts of their own.
     public func chart(now: Date = Date(), calendar: Calendar = .current, days count: Int = 14) -> [DayUsage] {
         let today = calendar.startOfDay(for: now)
