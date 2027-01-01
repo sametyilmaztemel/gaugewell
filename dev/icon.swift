@@ -1,7 +1,16 @@
 // Draws the icons: swift dev/icon.swift app/icons
 import AppKit
 let folder = URL(fileURLWithPath: CommandLine.arguments[1])
-func draw(_ size: Int, tray: Bool) -> Data {
+/// A dot in the corner for news, with a clear ring around it so that it stands apart.
+func news(_ s: CGFloat, _ color: NSColor) {
+    let side = s * 0.32, box = NSRect(x: s - side, y: s - side, width: side, height: side), ring = s * 0.07
+    NSGraphicsContext.current!.compositingOperation = .clear
+    NSBezierPath(ovalIn: box.insetBy(dx: -ring, dy: -ring)).fill()
+    NSGraphicsContext.current!.compositingOperation = .sourceOver
+    color.setFill()
+    NSBezierPath(ovalIn: box).fill()
+}
+func draw(_ size: Int, tray: Bool, hasNews: Bool = false) -> Data {
     let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: image)
@@ -30,13 +39,14 @@ func draw(_ size: Int, tray: Bool) -> Data {
     let dot = box.width * 0.075
     NSColor.white.setFill()
     NSBezierPath(ovalIn: NSRect(x: center.x - dot, y: center.y - dot, width: 2 * dot, height: 2 * dot)).fill()
+    if hasNews { news(s, NSColor(red: 1, green: 0.58, blue: 0.10, alpha: 1)) }
     NSGraphicsContext.restoreGraphicsState()
     return image.representation(using: .png, properties: [:])!
 }
 try draw(64, tray: true).write(to: folder.appendingPathComponent("tray.png"))
 try draw(512, tray: false).write(to: folder.appendingPathComponent("icon.png"))
 // The menu bar colours this one itself, so only its shape counts.
-func shape(_ size: Int) -> Data {
+func shape(_ size: Int, hasNews: Bool = false) -> Data {
     let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: image)
@@ -50,10 +60,13 @@ func shape(_ size: Int) -> Data {
     needle.line(to: NSPoint(x: center.x + cos(angle) * radius * 0.62, y: center.y + sin(angle) * radius * 0.62))
     stroke(needle, 0.10, 1)
     NSBezierPath(ovalIn: NSRect(x: center.x - s * 0.09, y: center.y - s * 0.09, width: s * 0.18, height: s * 0.18)).fill()
+    if hasNews { news(s, .black) }
     NSGraphicsContext.restoreGraphicsState()
     return image.representation(using: .png, properties: [:])!
 }
 try shape(44).write(to: folder.appendingPathComponent("menu-bar.png"))
+try shape(44, hasNews: true).write(to: folder.appendingPathComponent("menu-bar-news.png"))
+try draw(64, tray: true, hasNews: true).write(to: folder.appendingPathComponent("tray-news.png"))
 // An .ico file is a list of pictures, which may be PNG.
 let sizes = [16, 24, 32, 48, 64, 256], pictures = sizes.map { draw($0, tray: true) }
 func number(_ value: Int, _ bytes: Int) -> Data { Data((0..<bytes).map { UInt8((value >> (8 * $0)) & 255) }) }

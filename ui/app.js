@@ -401,6 +401,7 @@ function updateSettings() {
   const text = checking ? "Looking…" : problem ?? (version ? `Gaugewell ${version} is available.` : isLatest ? "Gaugewell is up to date." : `This is version ${state.version}.`);
   return h("section", { class: "stack" }, h("h2", {}, "Updates"),
     h("label", { class: "row" }, h("input", { type: "checkbox", checked: settings().looksForUpdates, onchange: (e) => change({ looksForUpdates: e.target.checked }) }), "Look for updates once a day"),
+    state.update.asksPassword ? null : h("label", { class: "row" }, h("input", { type: "checkbox", checked: settings().installsUpdates, disabled: !settings().looksForUpdates, onchange: (e) => change({ installsUpdates: e.target.checked }) }), "Install them by itself while this panel is closed"),
     h("div", { class: "row small" }, h("span", { class: `grow ${problem && !checking ? "warn" : "soft"}` }, text),
       version ? h("button", { class: "button", disabled: checking || progress !== null || installing || !!state.desktop?.stage, onclick: () => { open(false); invoke("install_update"); } }, "Update") : h("button", { class: "button", disabled: checking, onclick: () => invoke("look_for_update") }, "Check for updates")));
 }

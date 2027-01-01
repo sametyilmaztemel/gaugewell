@@ -31,6 +31,12 @@ pub struct Settings {
     pub hidden: Vec<String>,
     pub knows_tray: bool,
     pub looks_for_updates: bool,
+    /// Installs a newer version without a click, when nobody is using the panel.
+    pub installs_updates: bool,
+    /// The newer version that a notification has named.
+    pub announced_version: String,
+    /// The version that is being installed without a click. Its first start stays in the background.
+    pub quiet_update: String,
     /// The version whose start the user has seen. Empty before the first one that kept it.
     pub last_version: String,
     /// The SSH host of the worker accounts. Empty turns that part off.
@@ -51,7 +57,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             period: "today".into(), chart_days: 14, shows_chart: true, shows_providers: true, shows_profiles: true, sorts_by_use: false, menu_bar: "today".into(), names: BTreeMap::new(), hidden: vec![],
-            knows_tray: false, looks_for_updates: true, last_version: String::new(), server_host: String::new(), credits: BTreeMap::new(), syncs_ssh: false,
+            knows_tray: false, looks_for_updates: true, installs_updates: false, announced_version: String::new(), quiet_update: String::new(), last_version: String::new(), server_host: String::new(), credits: BTreeMap::new(), syncs_ssh: false,
             known_emails: HashMap::new(), typed_emails: HashMap::new(), profile_accounts: BTreeMap::new(),
         }
     }
@@ -128,14 +134,14 @@ impl App {
         let mut all = json!(self.settings());
         for (key, value) in part {
             // The rest is the app's own business.
-            if !["period", "chartDays", "showsChart", "showsProviders", "showsProfiles", "sortsByUse", "menuBar", "names", "hidden", "knowsTray", "looksForUpdates", "lastVersion", "syncsSsh"].contains(&key.as_str()) { continue; }
+            if !["period", "chartDays", "showsChart", "showsProviders", "showsProfiles", "sortsByUse", "menuBar", "names", "hidden", "knowsTray", "looksForUpdates", "installsUpdates", "lastVersion", "syncsSsh"].contains(&key.as_str()) { continue; }
             all[key] = value;
         }
         let new: Settings = serde_json::from_value(all).map_err(|e| e.to_string())?;
         self.change_settings(|s| {
             // Anything learned in between stays.
             let learned = s.clone();
-            *s = Settings { server_host: learned.server_host, credits: learned.credits, known_emails: learned.known_emails, typed_emails: learned.typed_emails, profile_accounts: learned.profile_accounts, ..new };
+            *s = Settings { announced_version: learned.announced_version, quiet_update: learned.quiet_update, server_host: learned.server_host, credits: learned.credits, known_emails: learned.known_emails, typed_emails: learned.typed_emails, profile_accounts: learned.profile_accounts, ..new };
         })
     }
 
@@ -161,6 +167,15 @@ impl App {
     pub fn wants_attention(&self) -> bool {
         let settings = self.settings.lock().unwrap();
         !settings.knows_tray || (!settings.last_version.is_empty() && settings.last_version != env!("CARGO_PKG_VERSION"))
+    }
+
+    /// Whether this is the first start after an update that nobody clicked for. It counts as seen.
+    pub fn was_updated_quietly(&self) -> bool {
+        let before = self.settings().quiet_update;
+        if before.is_empty() { return false; }
+        let worked = before == env!("CARGO_PKG_VERSION");
+        let _ = self.change_settings(|s| { s.quiet_update.clear(); if worked { s.last_version = before; } });
+        worked
     }
 
     /// Before the app ends: a waiting sign-in is ended and the history is written.
@@ -191,6 +206,7 @@ impl App {
             let _ = app.state::<App>().change_settings(|s| s.last_version = env!("CARGO_PKG_VERSION").into());
         }
         if settings.looks_for_updates && app.state::<Updates>().is_due() { tauri::async_runtime::spawn(crate::updates::look(app.clone(), false)); }
+        if settings.looks_for_updates && settings.installs_updates { crate::updates::install_quietly(app); }
     }
 
     pub fn refresh(app: &AppHandle, force: bool) {
@@ -298,6 +314,7 @@ impl App {
 
     pub fn changed(&self, app: &AppHandle) {
         let _ = app.emit("changed", ());
+        crate::mark_tray(app, app.state::<Updates>().status().version.is_some());
         if let Some(tray) = app.tray_by_id("tray") {
             let _ = tray.set_tooltip(Some(self.tooltip()));
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -431,6 +448,21 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("gaugewell-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         (App::new(Paths::under(&folder)), folder)
+    }
+
+    #[test]
+    fn a_quiet_update_is_seen_once() {
+        let (app, folder) = app("quiet");
+        app.change_settings(|s| { s.knows_tray = true; s.last_version = "0.1.0".into(); s.quiet_update = env!("CARGO_PKG_VERSION").into(); }).unwrap();
+        assert_eq!((app.wants_attention(), app.was_updated_quietly(), app.wants_attention(), app.was_updated_quietly()), (true, true, false, false));
+        // One that did not install says nothing and is forgotten.
+        app.change_settings(|s| s.quiet_update = "99.0.0".into()).unwrap();
+        assert!(!app.was_updated_quietly() && app.settings().quiet_update.is_empty());
+        // The panel cannot change what the app keeps for itself.
+        app.merge_settings(json!({"installsUpdates": true, "announcedVersion": "1", "quietUpdate": "1"})).unwrap();
+        let s = app.settings();
+        assert_eq!((s.installs_updates, s.announced_version.as_str(), s.quiet_update.as_str()), (true, "", ""));
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]

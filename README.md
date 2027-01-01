@@ -71,7 +71,7 @@ See [the roadmap](https://github.com/sametyilmaztemel/gaugewell/issues/15) for w
 
 ## Install
 
-Get it from the [newest release](https://github.com/sametyilmaztemel/gaugewell/releases/latest). Later versions come by themselves: press Update when the panel offers one.
+Get it from the [newest release](https://github.com/sametyilmaztemel/gaugewell/releases/latest). A notification and a dot on the icon tell you about a newer version: press Update in the panel, or let Gaugewell install it by itself in the settings.
 
 **Windows 10 and 11.** Open the `.exe`. It needs no administrator. It is not signed for Windows yet, so Windows may say that it protected your PC: choose "More info", then "Run anyway". The icon is next to the clock, often behind the small arrow.
 

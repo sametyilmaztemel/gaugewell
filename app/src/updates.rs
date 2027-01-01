@@ -5,6 +5,8 @@ use serde::Serialize;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
+use tauri::utils::{config::BundleType, platform::bundle_type};
+use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 const INTERVAL: Duration = Duration::from_secs(24 * 3600);
@@ -25,13 +27,15 @@ pub struct Status {
     pub problem: Option<String>,
     /// The last look found nothing newer.
     pub is_latest: bool,
+    /// Installing needs the user's password, so it cannot happen without them.
+    pub asks_password: bool,
 }
 
 #[derive(Default)]
-pub struct Updates { status: Mutex<Status>, found: Mutex<Option<Update>>, next_look: Mutex<Option<Instant>> }
+pub struct Updates { status: Mutex<Status>, found: Mutex<Option<Update>>, next_look: Mutex<Option<Instant>>, next_quiet: Mutex<Option<Instant>> }
 
 impl Updates {
-    pub fn status(&self) -> Status { self.status.lock().unwrap().clone() }
+    pub fn status(&self) -> Status { Status { asks_password: asks_password(), ..self.status.lock().unwrap().clone() } }
 
     fn change(&self, app: &AppHandle, edit: impl FnOnce(&mut Status)) {
         edit(&mut self.status.lock().unwrap());
@@ -49,6 +53,48 @@ impl Updates {
     pub fn is_due(&self) -> bool { self.next_look.lock().unwrap().is_none_or(|t| Instant::now() >= t) }
 }
 
+/// The Linux packages belong to the system, and only an administrator changes them.
+fn asks_password() -> bool { matches!(bundle_type(), Some(BundleType::Deb | BundleType::Rpm)) }
+
+/// Says it in the system's own way. A click opens the panel.
+fn notify(app: &AppHandle, title: String, text: &str) {
+    if let Err(error) = app.notification().builder().title(title).body(text).show() { eprintln!("Gaugewell: no notification: {error}"); }
+}
+
+/// The start after an update that nobody clicked for.
+pub fn tell_quiet_update(app: &AppHandle) { notify(app, format!("Gaugewell was updated to {}", env!("CARGO_PKG_VERSION")), "It installed the new version by itself. Settings has the switch for that."); }
+
+/// Names a newer version once. Someone who has the panel open sees it there.
+fn announce(app: &AppHandle, version: &str, asked: bool) {
+    let state = app.state::<App>();
+    let settings = state.settings();
+    if settings.announced_version == version { return; }
+    let _ = state.change_settings(|s| s.announced_version = version.into());
+    let installs = settings.installs_updates && !asks_password();
+    if !asked && !installs && !crate::panel::is_visible(app) { notify(app, format!("Gaugewell {version} is available"), "Open Gaugewell and press Update to install it."); }
+}
+
+/// Installs what was found while nobody is looking. Called every minute, so a bad moment only delays it.
+pub fn install_quietly(app: &AppHandle) {
+    let (updates, state) = (app.state::<Updates>(), app.state::<App>());
+    let Some(version) = updates.status().version else { return };
+    if asks_password() || crate::panel::is_visible(app) || state.desktop.is_working() || state.center.is_signing_in() { return; }
+    {
+        let mut next = updates.next_quiet.lock().unwrap();
+        if next.is_some_and(|t| Instant::now() < t) { return; }
+        // After a failure the next day is soon enough.
+        *next = Some(Instant::now() + INTERVAL);
+    }
+    // Without this note the new version would open its panel.
+    if state.change_settings(|s| s.quiet_update = version).is_err() { return; }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        install(app.clone()).await;
+        // Only a failure gets here.
+        let _ = app.state::<App>().change_settings(|s| s.quiet_update.clear());
+    });
+}
+
 /// `asked` tells a look that the user wanted from the daily one, which stays quiet about a missing connection.
 pub async fn look(app: AppHandle, asked: bool) {
     let updates = app.state::<Updates>();
@@ -63,6 +109,7 @@ pub async fn look(app: AppHandle, asked: bool) {
         .build();
     let answer = match updater { Ok(updater) => updater.check().await, Err(error) => Err(error) };
     *updates.next_look.lock().unwrap() = Some(Instant::now() + if answer.is_ok() { INTERVAL } else { RETRY });
+    let newer = answer.as_ref().ok().and_then(|found| found.as_ref().map(|u| u.version.clone()));
     updates.change(&app, |status| {
         status.checking = false;
         match answer {
@@ -76,6 +123,7 @@ pub async fn look(app: AppHandle, asked: bool) {
             Err(_) => {}
         }
     });
+    if let Some(version) = newer { announce(&app, &version, asked); }
 }
 
 /// Both steps without a click.

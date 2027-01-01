@@ -50,6 +50,15 @@ sleep 8
 check "a start with the computer shows no window" gone
 check "but runs" kill -0 $app
 kill $app; wait $app 2>/dev/null || true
+# The first start after an update that nobody clicked for.
+version=$(dpkg-query -W -f '${Version}' gaugewell)
+python3 -c 'import json,sys; p=sys.argv[1]; s=json.load(open(p)); s.update(knowsTray=True, lastVersion="0.1.0", quietUpdate=sys.argv[2]); json.dump(s, open(p, "w"))' "$home/Gaugewell/settings.json" "$version"
+gaugewell > "$home/log" 2>&1 & app=$!
+told() { grep -q "^Gaugewell was updated to $version | " "$home/tray.notices"; }
+check "a notification names the new version" soon told
+sleep 3
+check "and no window opens" gone
+kill $app; wait $app 2>/dev/null || true
 
 # A desktop without a tray.
 kill $tray; rm "$home/tray"

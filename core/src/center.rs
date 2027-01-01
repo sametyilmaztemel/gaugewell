@@ -154,6 +154,8 @@ impl Center {
         Ok(account)
     }
 
+    pub fn is_signing_in(&self) -> bool { self.login.lock().unwrap().is_some() }
+
     pub fn cancel_sign_in(&self) { if let Some(stop) = &*self.login.lock().unwrap() { stop.stop(); } }
 
     /// Ends a sign-in that still waits for the browser. Without this its tool would outlive the app.
