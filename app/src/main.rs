@@ -13,6 +13,7 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, State};
 use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_notification::NotificationExt;
 
 type Answer<T> = Result<T, String>;
 
@@ -199,6 +200,7 @@ fn main() {
     let app = builder
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, cfg!(target_os = "linux").then(|| vec![BACKGROUND])))
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
         .manage(App::new(paths))
         .manage(updates::Updates::default())
         .manage(panel::Panel::new(pinned))
@@ -215,7 +217,10 @@ fn main() {
             panel::create(&handle)?;
             // Nobody finds a tray icon that Windows has put behind an arrow, so the first start shows the panel.
             // After an update it says that the new version runs.
-            let background = std::env::args().any(|a| a == BACKGROUND) && std::env::var_os(UPDATED).is_none();
+            let _ = handle.notification().on_action({ let app = handle.clone(); move |_| { let app = app.clone(); let _ = app.clone().run_on_main_thread(move || panel::show(&app, None)); } });
+            let quiet = app.state::<App>().was_updated_quietly();
+            if quiet { updates::tell_quiet_update(&handle); }
+            let background = quiet || (std::env::args().any(|a| a == BACKGROUND) && std::env::var_os(UPDATED).is_none());
             if pinned || (!background && app.state::<App>().wants_attention()) { panel::introduce(&handle); }
             if cfg!(target_os = "linux") && !background { panel::show(&handle, None); }
             // `--update` installs a newer version without a click.
@@ -236,6 +241,28 @@ fn main() {
     });
 }
 
+/// With a dot while a newer version waits.
+fn tray_icon(has_news: bool) -> tauri::Result<tauri::image::Image<'static>> {
+    #[cfg(target_os = "macos")]
+    let data: &[u8] = if has_news { include_bytes!("../icons/menu-bar-news.png") } else { include_bytes!("../icons/menu-bar.png") };
+    #[cfg(not(target_os = "macos"))]
+    let data: &[u8] = if has_news { include_bytes!("../icons/tray-news.png") } else { include_bytes!("../icons/tray.png") };
+    tauri::image::Image::from_bytes(data)
+}
+
+/// Draws the dot or takes it away, when that has changed.
+pub fn mark_tray(app: &AppHandle, has_news: bool) {
+    static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let Some(tray) = app.tray_by_id("tray") else { return };
+    if SHOWN.swap(has_news, std::sync::atomic::Ordering::SeqCst) == has_news { return; }
+    #[cfg(target_os = "macos")]
+    let drawn = tray_icon(has_news).and_then(|icon| tray.set_icon_templated(Some(icon)));
+    #[cfg(not(target_os = "macos"))]
+    let drawn = tray_icon(has_news).and_then(|icon| tray.set_icon(Some(icon)));
+    // The next change tries again.
+    if drawn.is_err() { SHOWN.store(!has_news, std::sync::atomic::Ordering::SeqCst); }
+}
+
 fn tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open", true, None::<&str>)?;
     let refresh = MenuItem::with_id(app, "refresh", "Refresh", true, None::<&str>)?;
@@ -252,9 +279,9 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     let builder = TrayIconBuilder::with_id("tray");
     // macOS colours the icon to fit the menu bar.
     #[cfg(target_os = "macos")]
-    let builder = builder.icon_templated(tauri::image::Image::from_bytes(include_bytes!("../icons/menu-bar.png"))?);
+    let builder = builder.icon_templated(tray_icon(false)?);
     #[cfg(not(target_os = "macos"))]
-    let builder = builder.icon(tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?);
+    let builder = builder.icon(tray_icon(false)?);
     builder
         .tooltip("Gaugewell")
         .menu(&menu)

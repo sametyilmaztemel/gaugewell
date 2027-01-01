@@ -61,6 +61,20 @@ Check 'a click elsewhere closes it' (-not (Is-Open $process))
 Stop-Process $process
 Start-Sleep 2
 
+# The first start after an update that nobody clicked for.
+$version = (Get-Item $app).VersionInfo.ProductVersion
+Set-Content "$env:GAUGEWELL_HOME\Gaugewell\settings.json" "{`"knowsTray`":true,`"lastVersion`":`"0.1.0`",`"quietUpdate`":`"$version`"}"
+$process = Start-Process $app -PassThru
+Start-Sleep 8
+Picture 'notification'
+Check 'after a quiet update no panel opens' (-not (Is-Open $process))
+# PowerShell 7 cannot read the list of notifications, Windows' own one can.
+$titles = powershell -NoProfile -Command "[void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]; [Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('app.gaugewell.desktop') | ForEach-Object { `$_.Content.InnerText }"
+"notifications: $titles"
+Check 'a notification names the new version' ("$titles" -like "*Gaugewell was updated to $version*")
+Stop-Process $process
+Start-Sleep 2
+
 Start-Process (Join-Path $env:LOCALAPPDATA 'Gaugewell\uninstall.exe') '/S' -Wait
 Start-Sleep 5
 Check 'uninstalled' (-not (Test-Path $app))

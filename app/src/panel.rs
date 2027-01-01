@@ -41,6 +41,11 @@ pub fn introduce(app: &AppHandle) {
 }
 pub fn introduced(app: &AppHandle) { app.state::<Panel>().waits.store(false, Ordering::SeqCst); }
 
+pub fn is_visible(app: &AppHandle) -> bool { window(app).is_some_and(|w| w.is_visible().unwrap_or(false)) }
+
+/// A normal window can be open behind others, and then nobody reads it.
+pub fn is_seen(app: &AppHandle) -> bool { is_visible(app) && (!IS_WINDOW || window(app).is_some_and(|w| w.is_focused().unwrap_or(false))) }
+
 pub fn hide(app: &AppHandle) {
     introduced(app);
     let Some(window) = window(app) else { return };
@@ -51,7 +56,7 @@ pub fn toggle(app: &AppHandle, icon: Rect) {
     // The click on the icon has already taken the focus, which closed the panel.
     let just_hidden = app.state::<Panel>().hidden_at.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_millis(250));
     if just_hidden { return; }
-    if window(app).is_some_and(|w| w.is_visible().unwrap_or(false)) { hide(app); } else { show(app, Some(icon)); }
+    if is_visible(app) { hide(app); } else { show(app, Some(icon)); }
 }
 
 pub fn show(app: &AppHandle, icon: Option<Rect>) {
