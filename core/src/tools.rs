@@ -188,15 +188,29 @@ fn quiet(command: &mut Command) {
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(command, 0);
     #[cfg(target_os = "linux")]
-    if let (Some(folder), Some(_)) = (std::env::var_os("APPDIR"), std::env::var_os("APPIMAGE")) {
+    {
         let own: Vec<_> = command.get_envs().map(|(name, _)| name.to_owned()).collect();
-        for (key, value) in std::env::vars_os().filter(|(key, _)| !own.contains(key)) {
-            match outside(&key.to_string_lossy(), &value, Path::new(&folder)) {
-                Some(new) if new == value => {}
-                Some(new) => { command.env(key, new); }
-                None => { command.env_remove(key); }
-            }
+        for (key, value) in appimage_changes().into_iter().filter(|(key, _)| !own.contains(key)) {
+            match value { Some(value) => command.env(key, value), None => command.env_remove(key) };
         }
+    }
+}
+
+/// What has to change in the environment of an AppImage before another program gets it.
+#[cfg(target_os = "linux")]
+fn appimage_changes() -> Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> {
+    let (Some(folder), Some(_)) = (std::env::var_os("APPDIR"), std::env::var_os("APPIMAGE")) else { return vec![] };
+    std::env::vars_os().filter_map(|(key, value)| {
+        let new = outside(&key.to_string_lossy(), &value, Path::new(&folder));
+        (new.as_ref() != Some(&value)).then_some((key, new))
+    }).collect()
+}
+
+/// For the moment before an AppImage starts itself again: the new one must not look for its libraries in the old one.
+pub fn leave_appimage() {
+    #[cfg(target_os = "linux")]
+    for (key, value) in appimage_changes() {
+        match value { Some(value) => std::env::set_var(key, value), None => std::env::remove_var(key) }
     }
 }
 
@@ -265,7 +279,10 @@ fn finish(child: &mut Child) {
         #[cfg(unix)]
         {
             let targets = if cfg!(target_os = "linux") { family(child.id(), &processes()).iter().map(u32::to_string).collect() } else { vec![format!("-{}", child.id())] };
-            let _ = Command::new("/bin/kill").args(["-TERM", "--"]).args(&targets).stderr(Stdio::null()).status();
+            let mut kill = Command::new("/bin/kill");
+            kill.args(["-TERM", "--"]).args(&targets).stderr(Stdio::null());
+            quiet(&mut kill);
+            let _ = kill.status();
             let end = Instant::now() + Duration::from_secs(2);
             while Instant::now() < end && matches!(child.try_wait(), Ok(None)) { std::thread::sleep(Duration::from_millis(20)); }
         }
