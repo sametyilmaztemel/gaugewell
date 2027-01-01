@@ -1,9 +1,9 @@
 :root {
   color-scheme: light dark;
-  --back: #f7f7f8; --text: #1c1c1f; --soft: #66666e; --faint: #8e8e96; --line: #d9d9de; --fill: #e5e5e9; --raised: #ffffff; --link: #0a64c8; --warn: #b25a00; --bad: #cf2f26; --good: #2f9e44;
+  --back: #f7f7f8; --text: #1c1c1f; --soft: #66666e; --faint: #8e8e96; --line: #d9d9de; --fill: #e5e5e9; --raised: #ffffff; --link: #0a64c8; --warn: #b25a00; --hurry: #f08c00; --bad: #cf2f26; --good: #2f9e44;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --back: #1e1e20; --text: #ededf0; --soft: #a2a2aa; --faint: #7d7d86; --line: #38383d; --fill: #333338; --raised: #2a2a2e; --link: #5aa9ff; --warn: #ffab4a; --bad: #ff6961; --good: #51cf66; }
+  :root { --back: #1e1e20; --text: #ededf0; --soft: #a2a2aa; --faint: #7d7d86; --line: #38383d; --fill: #333338; --raised: #2a2a2e; --link: #5aa9ff; --warn: #ffab4a; --hurry: #ffab4a; --bad: #ff6961; --good: #51cf66; }
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }

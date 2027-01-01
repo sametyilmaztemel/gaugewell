@@ -124,7 +124,7 @@ function field(attributes, enter, escape) {
 
 function limitRow(window, isFast) {
   const left = clamp(100 - window.used, 0, 100);
-  const colour = left <= 10 ? "var(--bad)" : isFast ? "var(--warn)" : "var(--good)";
+  const colour = left <= 10 ? "var(--bad)" : isFast ? "var(--hurry)" : "var(--good)";
   return h("div", { class: "limit", title: isFast ? "At this pace the limit runs out before it resets." : null },
     h("span", { class: "soft cut", title: window.title }, window.title),
     h("div", { class: "bar" }, h("i", { style: { width: `${left}%`, background: colour } })),
