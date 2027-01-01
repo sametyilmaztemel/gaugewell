@@ -5,6 +5,8 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, 
 
 const WIDTH: f64 = 376.0;
 const GAP: f64 = 8.0;
+/// On Linux the panel is a normal window. Wayland lets no app place its own windows, and some desktops show no tray at all.
+const IS_WINDOW: bool = cfg!(target_os = "linux");
 
 pub struct Panel {
     pinned: bool,
@@ -20,12 +22,12 @@ impl Panel { pub fn new(pinned: bool) -> Panel { Panel { pinned, waits: AtomicBo
 fn window(app: &AppHandle) -> Option<WebviewWindow> { app.get_webview_window("panel") }
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
-    let window = WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("index.html".into()))
-        .title("Gaugewell").inner_size(WIDTH, 480.0).visible(false).decorations(false).resizable(false).skip_taskbar(true).always_on_top(true).visible_on_all_workspaces(true).shadow(true).build()?;
+    let window = WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("index.html".into())).title("Gaugewell").inner_size(WIDTH, 480.0).visible(false);
+    let window = if IS_WINDOW { window.min_inner_size(WIDTH, 320.0) } else { window.decorations(false).resizable(false).skip_taskbar(true).always_on_top(true).visible_on_all_workspaces(true).shadow(true) }.build()?;
     let handle = app.clone();
     window.on_window_event(move |event| match event {
         // A click anywhere else closes it, like any other tray panel.
-        WindowEvent::Focused(false) if !handle.state::<Panel>().pinned && !handle.state::<Panel>().waits.load(Ordering::SeqCst) => hide(&handle),
+        WindowEvent::Focused(false) if !IS_WINDOW && !handle.state::<Panel>().pinned && !handle.state::<Panel>().waits.load(Ordering::SeqCst) => hide(&handle),
         WindowEvent::CloseRequested { api, .. } => { api.prevent_close(); hide(&handle); }
         _ => {}
     });
@@ -54,6 +56,12 @@ pub fn toggle(app: &AppHandle, icon: Rect) {
 
 pub fn show(app: &AppHandle, icon: Option<Rect>) {
     let Some(window) = window(app) else { return };
+    if IS_WINDOW {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        return;
+    }
     let scale = window.scale_factor().unwrap_or(1.0);
     *app.state::<Panel>().anchor.lock().unwrap() = icon.map(|r| PhysicalRect { position: r.position.to_physical(scale), size: r.size.to_physical(scale) });
     place(app, &window);
@@ -66,8 +74,21 @@ pub fn show(app: &AppHandle, icon: Option<Rect>) {
 /// The content says how tall it is.
 pub fn fit(app: &AppHandle, height: f64) {
     if !height.is_finite() { return; }
-    *app.state::<Panel>().height.lock().unwrap() = height.clamp(120.0, 4000.0);
-    if let Some(window) = window(app) { place(app, &window); }
+    let Some(window) = window(app) else { return };
+    let state = app.state::<Panel>();
+    if !IS_WINDOW {
+        *state.height.lock().unwrap() = height.clamp(120.0, 4000.0);
+        return place(app, &window);
+    }
+    // A normal window grows with its first content and is never pulled back from the size the user gave it.
+    let room = window.current_monitor().ok().flatten().map_or(700.0, |m| f64::from(m.size().height) / m.scale_factor() * 0.8);
+    let height = height.min(room);
+    let mut tallest = state.height.lock().unwrap();
+    if height <= *tallest { return; }
+    *tallest = height;
+    drop(tallest);
+    let width = window.inner_size().ok().map_or(WIDTH, |s| f64::from(s.width) / window.scale_factor().unwrap_or(1.0)).max(WIDTH);
+    let _ = window.set_size(LogicalSize::new(width, height));
 }
 
 /// A place on the screens. On macOS in points, elsewhere in pixels.

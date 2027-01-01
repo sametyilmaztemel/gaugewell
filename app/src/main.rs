@@ -140,6 +140,10 @@ fn autostart(app: AppHandle, on: bool) -> Answer<()> {
     result.map_err(|e| e.to_string())
 }
 
+/// The main numbers in the tray menu. Linux has no tooltips, and a click on the icon opens this menu.
+#[cfg(target_os = "linux")]
+struct Numbers(MenuItem<tauri::Wry>, MenuItem<tauri::Wry>);
+
 /// The tray menu's check for starting with the computer.
 struct LoginItem(CheckMenuItem<tauri::Wry>);
 
@@ -178,14 +182,20 @@ fn guard_quitting(app: &AppHandle) {
     }
 }
 
+/// A start with the computer stays in the background. Any other start on Linux shows the window, because there may be no icon to open it with.
+const BACKGROUND: &str = "--background";
+
 fn main() {
+    // With some graphics drivers WebKit draws an empty window without this.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1"); }
     let Some(paths) = Paths::detect() else { eprintln!("Gaugewell: no home folder"); std::process::exit(1) };
     // For trying the panel without a tray: it opens at once and stays.
     let pinned = std::env::args().any(|a| a == "--pinned");
     let mut builder = tauri::Builder::default();
     if !pinned { builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| panel::show(app, None))); }
     let app = builder
-        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, cfg!(target_os = "linux").then(|| vec![BACKGROUND])))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(App::new(paths))
         .manage(updates::Updates::default())
@@ -195,11 +205,16 @@ fn main() {
             #[cfg(target_os = "macos")]
             { app.set_activation_policy(tauri::ActivationPolicy::Accessory); guard_quitting(app.handle()); }
             let handle = app.handle().clone();
+            // Without the system's tray library this panics. The window does not need it.
+            #[cfg(target_os = "linux")]
+            if !std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tray(&handle))).is_ok_and(|r| r.is_ok()) { eprintln!("Gaugewell: no tray icon"); }
+            #[cfg(not(target_os = "linux"))]
             tray(&handle)?;
             panel::create(&handle)?;
             // Nobody finds a tray icon that Windows has put behind an arrow, so the first start shows the panel.
             // After an update it says that the new version runs.
             if pinned || app.state::<App>().wants_attention() { panel::introduce(&handle); }
+            if cfg!(target_os = "linux") && !std::env::args().any(|a| a == BACKGROUND) { panel::show(&handle, None); }
             // `--update` installs a newer version without a click.
             if std::env::args().any(|a| a == "--update") {
                 let app = handle.clone();
@@ -225,6 +240,12 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &refresh, &PredefinedMenuItem::separator(app)?, &login, &PredefinedMenuItem::separator(app)?, &quit])?;
     app.manage(LoginItem(login));
+    #[cfg(target_os = "linux")]
+    {
+        let (today, limit) = (MenuItem::with_id(app, "today", "Reading…", false, None::<&str>)?, MenuItem::with_id(app, "limit", "No limits yet", false, None::<&str>)?);
+        menu.prepend_items(&[&today, &limit, &PredefinedMenuItem::separator(app)?])?;
+        app.manage(Numbers(today, limit));
+    }
     let builder = TrayIconBuilder::with_id("tray");
     // macOS colours the icon to fit the menu bar.
     #[cfg(target_os = "macos")]

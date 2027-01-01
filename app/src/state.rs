@@ -300,8 +300,13 @@ impl App {
         let _ = app.emit("changed", ());
         if let Some(tray) = app.tray_by_id("tray") {
             let _ = tray.set_tooltip(Some(self.tooltip()));
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             let _ = tray.set_title(Some(self.menu_bar()));
+            #[cfg(target_os = "linux")]
+            if let Some(numbers) = app.try_state::<crate::Numbers>() {
+                let _ = numbers.0.set_text(self.total("today").map_or("Reading…".into(), |t| format!("{} tokens today", short(t))));
+                let _ = numbers.1.set_text(self.lowest_limit().map_or("No limits yet".into(), |left| format!("Lowest limit: {}% left", left.floor())));
+            }
         }
     }
 
@@ -327,7 +332,7 @@ impl App {
         text
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn menu_bar(&self) -> String {
         match self.settings().menu_bar.as_str() {
             "none" => String::new(),

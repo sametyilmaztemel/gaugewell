@@ -1,0 +1,25 @@
+#!/bin/bash
+# try-update-linux.sh <folder with the older packages> <new version> <folder with the new packages>
+# Lets the older .deb and AppImage update themselves. Used by CI.
+set -euo pipefail
+if [ -z "${INSIDE:-}" ]; then INSIDE=1 exec dbus-run-session -- xvfb-run -a "$0" "$@"; fi
+older=$(realpath "$1") version=$2 newer=$(realpath "$3")
+check() { if "${@:2}"; then echo "ok: $1"; else echo "FAILED: $1"; tail -n 30 "$GAUGEWELL_HOME/log"; exit 1; fi; }
+soon() { for _ in $(seq 120); do "$@" > /dev/null 2>&1 && return 0; sleep 1; done; return 1; }
+GAUGEWELL_HOME=$(mktemp -d); export GAUGEWELL_HOME
+# Stands in for the password that a desktop asks for.
+echo 'polkit.addRule(function(a, s) { if (a.id == "org.freedesktop.policykit.exec") return polkit.Result.YES; });' | sudo tee /etc/polkit-1/rules.d/00-test.rules > /dev/null
+
+image="$GAUGEWELL_HOME/Gaugewell.AppImage"; cp "$older"/*.AppImage "$image"; chmod +x "$image"
+"$image" --update > "$GAUGEWELL_HOME/log" 2>&1 &
+check "the AppImage is the new one" soon cmp "$image" "$newer"/*.AppImage
+sleep 8; check "and runs" pgrep -x gaugewell
+pkill -x gaugewell; sleep 2
+
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$older"/*.deb > /dev/null
+installed() { [ "$(dpkg-query -W -f '${Version} ${Status}' gaugewell)" = "$version install ok installed" ]; }
+/usr/bin/gaugewell --update > "$GAUGEWELL_HOME/log" 2>&1 &
+check "the .deb is the new one" soon installed
+sleep 8; check "and runs" pgrep -x gaugewell
+check "from the new file" bash -c '! readlink /proc/$(pgrep -ox gaugewell)/exe | grep -q deleted'
+pkill -x gaugewell

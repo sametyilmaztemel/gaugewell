@@ -32,7 +32,12 @@ impl Tool {
             if self == Tool::Codex && cfg!(target_os = "macos") {
                 found.extend(["/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex", "/Applications/Codex.app/Contents/Resources/codex"].map(PathBuf::from));
             }
-            found.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(|folder| Path::new(folder).join(program)));
+            found.extend(["/opt/homebrew/bin", "/home/linuxbrew/.linuxbrew/bin", "/usr/local/bin", "/usr/bin"].map(|folder| Path::new(folder).join(program)));
+            // An app started from the desktop does not get the PATH of a shell, where these add themselves.
+            found.extend([".npm-global/bin", ".volta/bin", ".bun/bin"].map(|folder| paths.home.join(folder).join(program)));
+            let mut nodes = children(&paths.home.join(".nvm/versions/node"));
+            nodes.sort_by_key(|n| std::cmp::Reverse(numbers(name(n).trim_start_matches('v'))));
+            found.extend(nodes.iter().map(|n| n.join("bin").join(program)));
         }
         for folder in std::env::var_os("PATH").iter().flat_map(std::env::split_paths).filter(|f| f.is_absolute()) {
             found.push(folder.join(&file));
@@ -43,7 +48,7 @@ impl Tool {
             let inside = if cfg!(target_os = "macos") { PathBuf::from("claude.app/Contents/MacOS/claude") } else { PathBuf::from(&file) };
             let profiles = paths.desktop_parents.iter().flat_map(|p| children(p)).filter(|p| name(p).starts_with("Claude"));
             for mut versions in profiles.flat_map(|p| [children(&p.join("claude-code")), children(&p.join("claude-code-fixed"))]) {
-                versions.sort_by_key(|v| std::cmp::Reverse(name(v).split('.').map(|n| n.parse().unwrap_or(0)).collect::<Vec<u64>>()));
+                versions.sort_by_key(|v| std::cmp::Reverse(numbers(&name(v))));
                 for version in versions {
                     found.push(version.join(&inside));
                     found.extend(children(&version).into_iter().map(|c| c.join(&inside)));
@@ -71,6 +76,8 @@ impl Tool {
         genuine
     }
 }
+
+fn numbers(version: &str) -> Vec<u64> { version.split('.').map(|n| n.parse().unwrap_or(0)).collect() }
 
 /// Ends a tool from another thread.
 #[derive(Clone, Default)]
@@ -101,6 +108,11 @@ impl Session {
             if ["ANTHROPIC", "CLAUDE", "OPENAI", "CODEX"].iter().any(|p| text.starts_with(p)) && text != "CLAUDE_CODE_GIT_BASH_PATH" && !(self.folder.is_none() && text == self.tool.variable()) { command.env_remove(key); }
         }
         if let Some(folder) = &self.folder { command.env(self.tool.variable(), folder); }
+        // A tool from npm is a script that looks for the `node` beside it.
+        if let (false, Some(folder)) = (cfg!(windows), self.program.parent()) {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            if let Ok(path) = std::env::join_paths(std::iter::once(folder.to_path_buf()).chain(std::env::split_paths(&path))) { command.env("PATH", path); }
+        }
         command.env("DISABLE_AUTOUPDATER", "1").stderr(Stdio::null());
         quiet(&mut command);
         command
@@ -170,6 +182,39 @@ fn quiet(command: &mut Command) {
     std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000);
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(command, 0);
+    #[cfg(target_os = "linux")]
+    if let (Some(folder), Some(_)) = (std::env::var_os("APPDIR"), std::env::var_os("APPIMAGE")) {
+        let own: Vec<_> = command.get_envs().map(|(name, _)| name.to_owned()).collect();
+        for (key, value) in std::env::vars_os().filter(|(key, _)| !own.contains(key)) {
+            match outside(&key.to_string_lossy(), &value, Path::new(&folder)) {
+                Some(new) if new == value => {}
+                Some(new) => { command.env(key, new); }
+                None => { command.env_remove(key); }
+            }
+        }
+    }
+}
+
+/// An AppImage points its own process at the libraries it carries. Other programs, such as the browser for a sign-in, need the system's.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn outside(name: &str, value: &std::ffi::OsStr, folder: &Path) -> Option<std::ffi::OsString> {
+    if ["APPDIR", "APPIMAGE", "ARGV0", "OWD", "GDK_BACKEND", "GTK_THEME"].contains(&name) { return None; }
+    let all: Vec<PathBuf> = std::env::split_paths(value).collect();
+    if !all.iter().any(|p| p.starts_with(folder)) { return Some(value.into()); }
+    let rest: Vec<PathBuf> = all.into_iter().filter(|p| !p.as_os_str().is_empty() && !p.starts_with(folder)).collect();
+    if rest.is_empty() { None } else { std::env::join_paths(rest).ok() }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    #[test]
+    fn other_programs_do_not_get_the_libraries_of_an_appimage() {
+        let clean = |name: &str, value: &str| outside(name, value.as_ref(), Path::new("/tmp/.mount_G")).map(|v| v.into_string().unwrap());
+        assert_eq!(clean("LD_LIBRARY_PATH", "/tmp/.mount_G/usr/lib:/opt/x:"), Some("/opt/x".into()));
+        assert_eq!(clean("GIO_MODULE_DIR", "/tmp/.mount_G/usr/lib/gio"), None);
+        assert_eq!((clean("LANG", "tr_TR.UTF-8"), clean("GDK_BACKEND", "x11")), (Some("tr_TR.UTF-8".into()), None));
+    }
 }
 
 /// Ends the tool with everything it started.

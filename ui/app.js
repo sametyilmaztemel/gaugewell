@@ -358,7 +358,7 @@ function usagePage() {
   return [
     updateCard(),
     state.desktop?.pending ? h("div", { class: "card small" }, h("b", {}, `Claude ${state.desktop.pending} is ready to install`), h("div", { class: "soft" }, "Until it is installed, idle windows may close by themselves. Update from the profiles below.")) : null,
-    settings().knowsTray ? null : h("div", { class: "card row" }, h("span", { class: "grow" }, state.system === "macos" ? "Gaugewell stays in the menu bar, at the top of the screen." : "Gaugewell stays in the tray, next to the clock. If you don't see its icon, look behind the small arrow there."), h("button", { class: "button", onclick: () => change({ knowsTray: true, lastVersion: state.version }) }, "OK")),
+    settings().knowsTray ? null : h("div", { class: "card row" }, h("span", { class: "grow" }, state.system === "macos" ? "Gaugewell stays in the menu bar, at the top of the screen." : state.system === "linux" ? "Gaugewell keeps running when you close this window. Open it again from its tray icon or, if your desktop shows none, from the list of apps." : "Gaugewell stays in the tray, next to the clock. If you don't see its icon, look behind the small arrow there."), h("button", { class: "button", onclick: () => change({ knowsTray: true, lastVersion: state.version }) }, "OK")),
     h("header", {}, h("div", { class: "row" }, h("div", { class: "total grow" }, short(sum(total)), h("small", {}, "tokens")), state.scanning ? h("span", { class: "spin" }) : null),
       h("div", { class: "small soft", title: "New: input, output and first writes to the cache. From cache: conversation history that is read again every turn." }, `New ${short(fresh(total))} · From cache ${short(total.cacheRead)}`),
       server ? h("div", { class: "small soft", title: "The parts of the total: the accounts below, the workers on the server, and what the API key used." }, `${state.system === "macos" ? "Mac" : "This computer"} ${short(sum(own))} · Workers ${short(sum(server.workers))} · API ${short(sum(server.api))}`) : null),
@@ -408,9 +408,9 @@ function updateSettings() {
 function settingsPage() {
   const toggle = (name, text) => h("label", { class: "row" }, h("input", { type: "checkbox", checked: settings()[name], onchange: (e) => change({ [name]: e.target.checked }) }), text);
   const remove = async (id) => { view.removing = null; try { await invoke("remove_account", { id }); } catch (error) { view.notice = String(error); } await load(); };
-  const known = allAccounts(), shownLinked = state.linked;
+  const known = allAccounts(), shownLinked = state.linked, beside = state.system === "macos" ? "In the menu bar" : "Beside the tray icon";
   return [
-    h("section", { class: "stack" }, h("h2", {}, "Panel"), state.system === "macos" ? h("label", { class: "row" }, h("span", { class: "grow" }, "In the menu bar"), h("select", { "aria-label": "In the menu bar", ...picking, onchange: (e) => { view.picking = 0; change({ menuBar: e.target.value }); } },
+    h("section", { class: "stack" }, h("h2", {}, "Panel"), state.system !== "windows" ? h("label", { class: "row" }, h("span", { class: "grow" }, beside), h("select", { "aria-label": beside, ...picking, onchange: (e) => { view.picking = 0; change({ menuBar: e.target.value }); } },
       [["today", "Tokens today"], ["week", "Tokens, 7 days"], ["month", "Tokens, 30 days"], ["limit", "Lowest limit"], ["none", "Icon only"]].map(([id, text]) => h("option", { value: id, selected: id === settings().menuBar }, text)))) : null,
       toggle("sortsByUse", "Most used account first"), toggle("showsChart", "Chart of daily use"), toggle("showsProviders", "Other providers"), state.desktop ? toggle("showsProfiles", "Claude profiles") : null,
       state.desktop?.profiles.length > 1 ? toggle("syncsSsh", "Same SSH hosts in all Claude profiles") : null,
