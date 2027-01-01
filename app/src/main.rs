@@ -127,7 +127,7 @@ async fn look_for_update(app: AppHandle) { updates::look(app, true).await; }
 async fn install_update(app: AppHandle) { updates::install(app).await; }
 
 #[tauri::command]
-fn fit(app: AppHandle, height: f64) { panel::fit(&app, height); }
+fn fit(app: AppHandle, height: f64, page: (f64, f64)) { panel::fit(&app, height, page); }
 
 #[tauri::command]
 fn hide(app: AppHandle) { panel::hide(&app); }
@@ -184,6 +184,8 @@ fn guard_quitting(app: &AppHandle) {
 
 /// A start with the computer stays in the background. Any other start on Linux shows the window, because there may be no icon to open it with.
 const BACKGROUND: &str = "--background";
+/// Set for the start after an update, which gets the arguments of the start before it.
+pub const UPDATED: &str = "GAUGEWELL_UPDATED";
 
 fn main() {
     // With some graphics drivers WebKit draws an empty window without this.
@@ -213,8 +215,9 @@ fn main() {
             panel::create(&handle)?;
             // Nobody finds a tray icon that Windows has put behind an arrow, so the first start shows the panel.
             // After an update it says that the new version runs.
-            if pinned || app.state::<App>().wants_attention() { panel::introduce(&handle); }
-            if cfg!(target_os = "linux") && !std::env::args().any(|a| a == BACKGROUND) { panel::show(&handle, None); }
+            let background = std::env::args().any(|a| a == BACKGROUND) && std::env::var_os(UPDATED).is_none();
+            if pinned || (!background && app.state::<App>().wants_attention()) { panel::introduce(&handle); }
+            if cfg!(target_os = "linux") && !background { panel::show(&handle, None); }
             // `--update` installs a newer version without a click.
             if std::env::args().any(|a| a == "--update") {
                 let app = handle.clone();

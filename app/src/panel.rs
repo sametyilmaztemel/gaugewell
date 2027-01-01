@@ -71,8 +71,8 @@ pub fn show(app: &AppHandle, icon: Option<Rect>) {
     let _ = window.set_focus();
 }
 
-/// The content says how tall it is.
-pub fn fit(app: &AppHandle, height: f64) {
+/// The content says how tall it is, and how large the page is now.
+pub fn fit(app: &AppHandle, height: f64, (width, current): (f64, f64)) {
     if !height.is_finite() { return; }
     let Some(window) = window(app) else { return };
     let state = app.state::<Panel>();
@@ -87,8 +87,8 @@ pub fn fit(app: &AppHandle, height: f64) {
     if height <= *tallest { return; }
     *tallest = height;
     drop(tallest);
-    let width = window.inner_size().ok().map_or(WIDTH, |s| f64::from(s.width) / window.scale_factor().unwrap_or(1.0)).max(WIDTH);
-    let _ = window.set_size(LogicalSize::new(width, height));
+    // The page's own size. What the window reports can include the frame and shadow that GNOME lets it draw.
+    if height > current { let _ = window.set_size(LogicalSize::new(width.max(WIDTH), height)); }
 }
 
 /// A place on the screens. On macOS in points, elsewhere in pixels.

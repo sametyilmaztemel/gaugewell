@@ -2,7 +2,7 @@
 
 ## 1.2.0
 - Gaugewell for Linux, as a `.deb` for Ubuntu and Debian and as an AppImage for others. Both update themselves. The panel is a normal window there, and the tray menu shows the main numbers.
-- On macOS and Linux, tools installed with npm, nvm, Volta or Bun are found.
+- On Linux, tools installed with npm, nvm, Volta or Bun are found.
 
 ## 1.1.0
 - One app for Windows and macOS, from the same code. On macOS it takes the place of version 1.0.0 and can update itself from now on. It starts its own history from the records that are still on the Mac.

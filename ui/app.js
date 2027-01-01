@@ -480,7 +480,7 @@ function fit() {
   const style = getComputedStyle(content), last = [...content.children].at(-1);
   const inner = last ? last.getBoundingClientRect().bottom - content.getBoundingClientRect().top + content.scrollTop : 0;
   const height = Math.ceil(inner + parseFloat(style.paddingBottom) + footer.offsetHeight);
-  if (height !== fitted) { fitted = height; invoke("fit", { height }); }
+  if (height !== fitted) { fitted = height; invoke("fit", { height, page: [innerWidth, innerHeight] }); }
 }
 
 async function load() { state = await invoke("snapshot"); render(); }

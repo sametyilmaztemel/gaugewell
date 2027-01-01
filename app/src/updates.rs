@@ -105,7 +105,7 @@ pub async fn install(app: AppHandle) {
     };
     match result {
         // Only macOS and Linux get here.
-        Ok(()) => { app.state::<App>().close(); app.restart() }
+        Ok(()) => { app.state::<App>().close(); std::env::set_var(crate::UPDATED, "1"); app.restart() }
         Err(error) => updates.change(&app, |s| { s.progress = None; s.installing = false; s.problem = Some(format!("The update was not installed: {error}")); }),
     }
 }

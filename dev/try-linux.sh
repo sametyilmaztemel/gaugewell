@@ -59,6 +59,7 @@ check "the AppImage opens without a tray" soon shown
 sleep 5; picture "appimage"
 check "and keeps running" kill -0 $app
 pkill -x gaugewell; wait $app 2>/dev/null || true
-check "no tool left behind" bash -c "! pgrep -f '$home/.local/bin'"
+no_tools() { ! pgrep -f "$home/.local/bin"; }
+check "no tool left behind" soon no_tools
 sudo apt-get remove -y -qq gaugewell > /dev/null
 check "removed" test ! -e /usr/bin/gaugewell
