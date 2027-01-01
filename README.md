@@ -10,7 +10,7 @@
 [![Build](https://github.com/sametyilmaztemel/gaugewell/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/sametyilmaztemel/gaugewell/actions/workflows/build.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[**Download for Windows and macOS**](https://github.com/sametyilmaztemel/gaugewell/releases/latest) · [Roadmap](https://github.com/sametyilmaztemel/gaugewell/issues/15)
+[**Download for Windows, macOS and Linux**](https://github.com/sametyilmaztemel/gaugewell/releases/latest) · [Roadmap](https://github.com/sametyilmaztemel/gaugewell/issues/15)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/panel-dark.png">
@@ -58,16 +58,16 @@ Open an account for its output, input, cache and models. Most of a total is usua
 
 ## What works today
 
-| | Windows | macOS |
-|---|:-:|:-:|
-| Claude Code tokens by account, model and day | ✓ | ✓ |
-| Claude and Codex limits | ✓ | ✓ |
-| OpenCode Go limits, OpenRouter and DeepSeek balance | ✓ | ✓ |
-| Updates inside the app | ✓ | ✓ |
-| Total beside the icon | | ✓ |
-| Open, close and update several Claude Desktop profiles | | ✓ |
+| | Windows | macOS | Linux |
+|---|:-:|:-:|:-:|
+| Claude Code tokens by account, model and day | ✓ | ✓ | ✓ |
+| Claude and Codex limits | ✓ | ✓ | ✓ |
+| OpenCode Go limits, OpenRouter and DeepSeek balance | ✓ | ✓ | ✓ |
+| Updates inside the app | ✓ | ✓ | ✓ |
+| Total beside the icon | | ✓ | on desktops that show it |
+| Open, close and update several Claude Desktop profiles | | ✓ | |
 
-Linux [comes next](https://github.com/sametyilmaztemel/gaugewell/issues/15).
+See [the roadmap](https://github.com/sametyilmaztemel/gaugewell/issues/15) for what comes next.
 
 ## Install
 
@@ -76,6 +76,8 @@ Get it from the [newest release](https://github.com/sametyilmaztemel/gaugewell/r
 **Windows 10 and 11.** Open the `.exe`. It needs no administrator. It is not signed for Windows yet, so Windows may say that it protected your PC: choose "More info", then "Run anyway". The icon is next to the clock, often behind the small arrow.
 
 **macOS 12 and later.** Open the `.dmg` and move Gaugewell to Applications. It is not notarized yet: open System Settings › Privacy & Security and press "Open Anyway". The icon is in the menu bar.
+
+**Linux, 64-bit Intel or AMD.** On Ubuntu 22.04, Debian 12 and later, open the `.deb` with the software centre or run `sudo apt install ./Gaugewell_*_amd64.deb`. Updates ask for your password. Elsewhere take the `.AppImage`, make it executable and open it. Gaugewell is a normal window there and keeps running when you close it. GNOME shows tray icons only with the AppIndicator extension, which Ubuntu has. Without it, open Gaugewell again from the list of apps.
 
 ## Your data stays yours
 

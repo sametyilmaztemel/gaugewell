@@ -26,7 +26,7 @@ cargo run -p gaugewell -- --pinned
 
 To change only the panel, run `python3 -m http.server` and open `/dev/preview.html`. `?mac` and `?server` show more parts. `dev/pictures.sh` takes the pictures for the README again.
 
-`dev/package-mac.sh` builds the macOS package.
+`dev/package-mac.sh` builds the macOS package and `dev/package-linux.sh` the Linux ones. Linux needs `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libdbus-1-dev` first.
 
 ## Release
 

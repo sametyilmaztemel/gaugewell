@@ -22,7 +22,7 @@
 
 ## Accounts
 
-If Claude Code or Codex is already signed in on the computer, its limits appear by themselves. "Add account" opens the official sign-in page for more of them. Each gets a folder of its own, in which the official tool keeps its credential, so don't share that folder. On macOS Gaugewell runs only copies of the tools that carry their vendor's signature.
+If Claude Code or Codex is already signed in on the computer, its limits appear by themselves. "Add account" opens the official sign-in page for more of them. Each gets a folder of its own, in which the official tool keeps its credential, so don't share that folder. On macOS Gaugewell runs only copies of the tools that carry their vendor's signature. Windows and Linux have no such check yet.
 
 An account that has sent no message yet has no known email. You can enter it, and the real one takes over once it turns up.
 
@@ -44,7 +44,7 @@ The server keeps about a month. The app keeps the days it has read. Anthropic ha
 
 Everything stays on your computer. The app connects to GitHub once a day to look for a newer version, which you can switch off, to OpenCode, OpenRouter and DeepSeek only if you added a key for it, to your own server only if you entered one, and to `downloads.claude.ai` when you press "Check for Claude updates".
 
-Its files are in `%LOCALAPPDATA%\app.gaugewell.desktop` on Windows and `~/Library/Application Support/app.gaugewell.desktop` on macOS:
+Its files are in `%LOCALAPPDATA%\app.gaugewell.desktop` on Windows, `~/Library/Application Support/app.gaugewell.desktop` on macOS and `~/.local/share/app.gaugewell.desktop` on Linux:
 
 | File | Holds |
 |---|---|
@@ -54,8 +54,8 @@ Its files are in `%LOCALAPPDATA%\app.gaugewell.desktop` on Windows and `~/Librar
 | `servers.json` | Tokens per day, model and worker, and the API cost per day |
 | `sign-ins/` | The folders of the official tools |
 
-None of them holds conversation text. API keys are in the Credential Manager or the Keychain. The macOS app has no Apple certificate yet, so macOS may ask again for access to a saved key after an update: choose "Always Allow". Cookies are never opened. Claude Desktop's `config.json` also contains its sign-in cache: the file is read for the account id and the rest is dropped.
+None of them holds conversation text. API keys are in the Credential Manager, the Keychain or, on Linux, GNOME Keyring or KWallet. Without one of those, Linux keeps no keys. The macOS app has no Apple certificate yet, so macOS may ask again for access to a saved key after an update: choose "Always Allow". Cookies are never opened. Claude Desktop's `config.json` also contains its sign-in cache: the file is read for the account id and the rest is dropped.
 
 ## Uninstall
 
-First remove your accounts and keys in the settings, because keys are kept by the system and not in the app's files. On Windows use Settings › Apps, and tick the box for the app's data if you want the history gone too. On macOS move the app to the Trash, and the folder above if you like.
+First remove your accounts and keys in the settings, because keys are kept by the system and not in the app's files. On Windows use Settings › Apps, and tick the box for the app's data if you want the history gone too. On macOS move the app to the Trash, and the folder above if you like. On Linux run `sudo apt remove gaugewell` or delete the AppImage, and the folder above if you like.
