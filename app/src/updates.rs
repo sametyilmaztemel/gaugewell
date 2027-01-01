@@ -78,6 +78,16 @@ pub async fn look(app: AppHandle, asked: bool) {
     });
 }
 
+/// Both steps without a click.
+pub async fn look_and_install(app: AppHandle) {
+    look(app.clone(), true).await;
+    // The daily look may have come first. Then this one did nothing, and the answer is still on its way.
+    let handle = app.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || while handle.state::<Updates>().status().checking { std::thread::sleep(Duration::from_millis(100)); }).await;
+    install(app.clone()).await;
+    if let Some(problem) = app.state::<Updates>().status().problem { eprintln!("Gaugewell: {problem}"); }
+}
+
 /// Downloads and installs the version that was found. On Windows the installer ends this app and starts the new one.
 pub async fn install(app: AppHandle) {
     let updates = app.state::<Updates>();

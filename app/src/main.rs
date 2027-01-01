@@ -221,7 +221,7 @@ fn main() {
             // `--update` installs a newer version without a click.
             if std::env::args().any(|a| a == "--update") {
                 let app = handle.clone();
-                tauri::async_runtime::spawn(async move { updates::look(app.clone(), true).await; updates::install(app).await; });
+                tauri::async_runtime::spawn(updates::look_and_install(app));
             }
             App::start(handle);
             Ok(())
