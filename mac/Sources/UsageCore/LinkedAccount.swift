@@ -8,18 +8,19 @@ public struct UsageWindow: Codable, Equatable, Sendable {
 }
 
 public enum ProviderKind: String, Codable, CaseIterable, Identifiable, Sendable {
-    case claude, codex, openrouter, deepseek
+    case claude, codex, opencodeGo, openrouter, deepseek
     public var id: String { rawValue }
     public var title: String {
         switch self {
         case .claude: "Claude"
         case .codex: "Codex"
+        case .opencodeGo: "OpenCode Go"
         case .openrouter: "OpenRouter"
         case .deepseek: "DeepSeek"
         }
     }
     /// Signs in with an API key instead of a browser.
-    public var usesKey: Bool { self == .openrouter || self == .deepseek }
+    public var usesKey: Bool { self != .claude && self != .codex }
 }
 
 public struct LimitReading: Codable, Equatable, Sendable {

@@ -129,7 +129,7 @@ private struct AccountSettings: View {
             Text("This signs them out here. Your sessions in the Claude app and your token history are kept.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if accounts.contains(where: { $0.linked.contains { $0.kind != .claude } }) {
-                Text("Codex, OpenRouter and DeepSeek accounts cannot be restored and must be added again. Saved API keys are deleted.")
+                Text("Codex, OpenCode Go, OpenRouter and DeepSeek accounts cannot be restored and must be added again. Saved API keys are deleted.")
                     .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
             HStack {

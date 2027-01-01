@@ -255,3 +255,19 @@ private struct FakeTools {
     try bundle("Claude.app", "20.10192.1")
     #expect(pending() == nil)
 }
+
+@Test func openCodeGoLimitsAreRead() throws {
+    let now = ISO8601DateFormatter().date(from: "2027-01-01T13:14:10Z")!
+    func read(_ rolling: String) throws -> LimitReading {
+        let text = #"{"usage":{"rolling":\#(rolling),"weekly":{"status":"rate-limited","percent":99,"resetsAt":"2027-01-04T00:00:00.000Z"},"monthly":{"status":"ok","percent":54,"resetsAt":"2027-01-13T15:00:28.000Z"}}}"#
+        return try KeyClient.parse(.opencodeGo, JSONSerialization.jsonObject(with: Data(text.utf8)) as! [String: Any], now: now)
+    }
+    // Not started: no reset time, and still shown.
+    let idle = try read(#"{"status":"ok","percent":0,"resetsAt":"2027-01-01T18:14:10.316Z"}"#)
+    #expect(idle.windows.map(\.title) == ["5 hours", "Week", "Month"] && idle.windows.map(\.window.remaining) == [100, 0, 46])
+    #expect(idle.windows[0].window.resetsAt == nil && idle.current(at: now).count == 3 && idle.windows[2].window.duration == 31 * 86_400)
+    let busy = try read(#"{"status":"ok","percent":12,"resetsAt":"2027-01-01T15:00:00.000Z"}"#)
+    #expect(busy.windows[0].window.resetsAt == ISO8601DateFormatter().date(from: "2027-01-01T15:00:00Z"))
+    #expect(throws: AccountError.self) { try KeyClient.parse(.opencodeGo, ["usage": [String: Any]()], now: now) }
+    #expect(ProviderKind.opencodeGo.usesKey && !ProviderKind.codex.usesKey)
+}

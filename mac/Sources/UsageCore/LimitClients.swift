@@ -62,7 +62,7 @@ enum ClaudeClient {
         return reading
     }
 
-    private static func date(_ value: Any?) -> Date? {
+    static func date(_ value: Any?) -> Date? {
         if let seconds = (value as? NSNumber)?.doubleValue { return Date(timeIntervalSince1970: seconds) }
         guard let text = value as? String else { return nil }
         // Both "…Z" and "….123456+00:00" occur.
@@ -131,10 +131,14 @@ enum CodexClient {
     }
 }
 
-/// Documented balance endpoints that take the user's own API key.
+/// Documented limit and balance endpoints that take the user's own API key.
 enum KeyClient {
     static func limits(_ kind: ProviderKind, key: String, now: Date = Date()) async throws -> LimitReading {
-        let address = kind == .openrouter ? "https://openrouter.ai/api/v1/key" : "https://api.deepseek.com/user/balance"
+        let address = switch kind {
+        case .opencodeGo: "https://opencode.ai/inference/go/v1/usage"
+        case .openrouter: "https://openrouter.ai/api/v1/key"
+        default: "https://api.deepseek.com/user/balance"
+        }
         var request = URLRequest(url: URL(string: address)!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         let configuration = URLSessionConfiguration.ephemeral
@@ -144,6 +148,7 @@ enum KeyClient {
         do { (data, response) = try await session.data(for: request) }
         catch { throw AccountError(message: "Could not reach \(kind.title)") }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if kind == .opencodeGo, status == 403 { throw AccountError(message: "This key has no OpenCode Go plan", needsLogin: true) }
         if status == 401 || status == 403 { throw AccountError(message: "The API key was rejected", needsLogin: true) }
         guard status == 200, let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             throw AccountError(message: "Could not read the answer from \(kind.title) (\(status))")
@@ -152,6 +157,7 @@ enum KeyClient {
     }
 
     static func parse(_ kind: ProviderKind, _ body: [String: Any], now: Date) throws -> LimitReading {
+        if kind == .opencodeGo { return try parseGo(body, now: now) }
         var reading = LimitReading(readAt: now)
         if kind == .openrouter, let data = body["data"] as? [String: Any] {
             func add(_ key: String, _ title: String) {
@@ -168,6 +174,21 @@ enum KeyClient {
             }
         }
         guard !reading.amounts.isEmpty else { throw AccountError(message: "\(kind.title) reported no balance") }
+        return reading
+    }
+
+    private static func parseGo(_ body: [String: Any], now: Date) throws -> LimitReading {
+        var reading = LimitReading(readAt: now)
+        for (key, title, duration) in [("rolling", "5 hours", 5 * 3600), ("weekly", "Week", 7 * 86_400), ("monthly", "Month", nil)] as [(String, String, TimeInterval?)] {
+            guard let item = (body["usage"] as? [String: Any])?[key] as? [String: Any], let percent = (item["percent"] as? NSNumber)?.doubleValue else { continue }
+            var resets = ClaudeClient.date(item["resetsAt"])
+            // The 5 hours start with the first use. Until then the answer always names five hours from now.
+            if key == "rolling", percent == 0, let date = resets, date.timeIntervalSince(now) > 5 * 3600 - 120 { resets = nil }
+            let month = resets.flatMap { end in Calendar.current.date(byAdding: .month, value: -1, to: end).map(end.timeIntervalSince) }
+            reading.windows.append(.init(id: key, title: title, window: UsageWindow(
+                used: item["status"] as? String == "rate-limited" ? 100 : percent, resetsAt: resets, duration: duration ?? month)))
+        }
+        guard !reading.windows.isEmpty else { throw AccountError(message: "OpenCode Go reported no limits") }
         return reading
     }
 }

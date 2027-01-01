@@ -24,7 +24,7 @@ install -m 700 cli/claude-manager ~/.local/bin/claude-manager
 - Each Claude account's email, the share left of its 5-hour and weekly limits, and the time until they reset.
 - Server: the Dev Team Lead accounts on an SSH host with their limits, tokens per role and model, running workers, and a warning a week before a sign-in ends.
 - Claude API: what the lead's API key used, about what it cost, and about what is left of the balance.
-- Limits of Codex accounts, and OpenRouter and DeepSeek balances.
+- Limits of Codex and OpenCode Go accounts, and OpenRouter and DeepSeek balances.
 - Profiles: which account, which version, and whether it is open, with Open, Close and Update buttons. Update closes every open profile, waits for the installation and opens them again. Nothing is forced to quit.
 - A notice while a Claude update waits. It installs only once every profile has closed, and until then idle windows close by themselves.
 
@@ -36,7 +36,7 @@ Right-click a row to give an account a name. The email stays below it.
 |---|---|---|
 | Claude | Browser, the official `claude auth login` | The Claude app, whose copy of Claude Code is used |
 | Codex | Browser, the official `codex login` | The ChatGPT app, whose copy of `codex` is used |
-| OpenRouter, DeepSeek | API key | |
+| OpenCode Go, OpenRouter, DeepSeek | API key | |
 
 Use "Sign in for live limits…" on an account's row, or "Add Account". If the browser is signed in to another account, switch on the sign-in page.
 
@@ -68,18 +68,19 @@ Omnigent reports only running totals for the lead, so what it used between two r
 | Codex limits | `codex app-server`, `account/rateLimits/read` |
 | Workers and API on the server | `ekip-ozet`: the records there, and Omnigent for the lead |
 | Claude API balance | The amount you enter, less the lead's cost since then |
+| OpenCode Go limits | `opencode.ai/inference/go/v1/usage` |
 | OpenRouter and DeepSeek balances | `openrouter.ai/api/v1/key`, `api.deepseek.com/user/balance` |
 
 - A message appears on several lines. It is counted once, by its id.
 - When a session moves to another account, its old messages stay with the old one.
 - Subagents count toward the account of their parent session.
 - Sessions that Claude Desktop opens over SSH are included, because their records are copied to the Mac.
-- **Not included:** accounts you removed from the panel, Codex tokens, Claude Code on a server other than the one in Settings, claude.ai and phone chats.
+- **Not included:** accounts you removed from the panel, Codex and OpenCode tokens, Claude Code on a server other than the one in Settings, claude.ai and phone chats.
 - Most of the total is cache reads: every turn reads the conversation again. The "New" figure leaves them out. Tokens are not the same as the limit percentage.
 
 ## Privacy
 
-The app itself connects only to OpenRouter and DeepSeek, and only if you added a key. It runs `ssh` to your server, and only if you entered one. "Check for Updates" reads the latest version number from `downloads.claude.ai`.
+The app itself connects only to OpenCode, OpenRouter and DeepSeek, and only if you added a key for it. It runs `ssh` to your server, and only if you entered one. "Check for Updates" reads the latest version number from `downloads.claude.ai`.
 
 The official tools handle Claude and Codex sign-ins. The app gives each account its own folder under `~/Library/Application Support/ClaudeManager/hesaplar/`, checks the tool's signature and does not read the credential. Claude keeps its credential in the Keychain, Codex in `auth.json` in that folder, so don't share the folder. API keys are in the Keychain.
 
