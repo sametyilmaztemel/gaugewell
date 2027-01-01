@@ -11,7 +11,7 @@ INSTALL = """
 ---
 **Windows 10 and 11:** open the `.exe`. It needs no administrator. It is not signed for Windows yet, so Windows may say that it protected your PC: choose "More info", then "Run anyway". With Smart App Control on, Windows 11 does not run it.
 
-**macOS 12 and later:** open the `.dmg` and move Gaugewell to Applications. It is not notarized yet, so macOS stops the first start: open System Settings › Privacy & Security and press "Open Anyway".
+**macOS 12 and later:** open the `.dmg` and move Gaugewell to Applications. It is signed and notarized by Apple.
 
 **Linux, 64-bit Intel or AMD:** on Ubuntu 22.04, Debian 12 and later, open the `.deb` with the software centre, or run `sudo apt install ./Gaugewell_*_amd64.deb`. Elsewhere, make the `.AppImage` executable and open it.
 

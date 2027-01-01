@@ -75,7 +75,7 @@ Get it from the [newest release](https://github.com/sametyilmaztemel/gaugewell/r
 
 **Windows 10 and 11.** Open the `.exe`. It needs no administrator. It is not signed for Windows yet, so Windows may say that it protected your PC: choose "More info", then "Run anyway". The icon is next to the clock, often behind the small arrow.
 
-**macOS 12 and later.** Open the `.dmg` and move Gaugewell to Applications. It is not notarized yet: open System Settings › Privacy & Security and press "Open Anyway". The icon is in the menu bar.
+**macOS 12 and later.** Open the `.dmg` and move Gaugewell to Applications. The icon is in the menu bar.
 
 **Linux, 64-bit Intel or AMD.** On Ubuntu 22.04, Debian 12 and later, open the `.deb` with the software centre or run `sudo apt install ./Gaugewell_*_amd64.deb`. Updates ask for your password. Elsewhere take the `.AppImage`, make it executable and open it. Gaugewell is a normal window there and keeps running when you close it. GNOME shows tray icons only with the AppIndicator extension, which Ubuntu has. Without it, open Gaugewell again from the list of apps.
 

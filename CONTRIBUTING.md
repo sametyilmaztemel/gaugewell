@@ -30,7 +30,7 @@ To change only the panel, run `python3 -m http.server` and open `/dev/preview.ht
 
 ## Release
 
-Raise the version in `Cargo.toml` and `app/tauri.conf.json`, describe it in `CHANGELOG.md`, and push a tag such as `v1.1.0`. CI builds, tries, signs and publishes it, and then updates an installed older version to it.
+Raise the version in `Cargo.toml` and `app/tauri.conf.json`, describe it in `CHANGELOG.md`, and push a tag such as `v1.1.0`. CI builds, tries, signs and publishes it (`dev/mac-signing.sh` set up the Apple certificate once), and then updates an installed older version to it.
 
 ## Rules that keep it trustworthy
 

@@ -86,6 +86,48 @@ jobs:
           retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
+          name: unsigned-macos
+          path: out
+          retention-days: 30
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tools-macos
+          path: |
+            target/release/examples/fixture
+            target/release/examples/fake_tool
+          retention-days: 1
+
+  # Releases carry Apple's signature. Start the workflow by hand to try this without a release.
+  sign-macos:
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    needs: macos
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: unsigned-macos
+          path: unsigned
+      # The only step that sees the certificate. Nothing is compiled in this job.
+      - name: Sign and notarize
+        env:
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: ./dev/sign-mac.sh unsigned out
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: tools-macos
+          path: tools
+      - name: Install and run the signed app
+        run: |
+          chmod +x tools/*
+          ./dev/try-mac.sh out/*.dmg tools pictures
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
           name: Gaugewell-macos
           path: out
           retention-days: 30
@@ -163,7 +205,7 @@ jobs:
 
   release:
     if: github.ref_type == 'tag'
-    needs: [windows, macos, try-linux]
+    needs: [windows, sign-macos, try-linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write

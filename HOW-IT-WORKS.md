@@ -54,7 +54,7 @@ Its files are in `%LOCALAPPDATA%\app.gaugewell.desktop` on Windows, `~/Library/A
 | `servers.json` | Tokens per day, model and worker, and the API cost per day |
 | `sign-ins/` | The folders of the official tools |
 
-None of them holds conversation text. API keys are in the Credential Manager, the Keychain or, on Linux, GNOME Keyring or KWallet. Without one of those, Linux keeps no keys. The macOS app has no Apple certificate yet, so macOS may ask again for access to a saved key after an update: choose "Always Allow". Cookies are never opened. Claude Desktop's `config.json` also contains its sign-in cache: the file is read for the account id and the rest is dropped.
+None of them holds conversation text. API keys are in the Credential Manager, the Keychain or, on Linux, GNOME Keyring or KWallet. Without one of those, Linux keeps no keys. The first macOS version with an Apple signature is 1.2.2. macOS may ask once more for access to a key that an older version saved: choose "Always Allow". Cookies are never opened. Claude Desktop's `config.json` also contains its sign-in cache: the file is read for the account id and the rest is dropped.
 
 ## Uninstall
 
