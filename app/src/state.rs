@@ -206,7 +206,7 @@ impl App {
             let _ = app.state::<App>().change_settings(|s| s.last_version = env!("CARGO_PKG_VERSION").into());
         }
         if settings.looks_for_updates && app.state::<Updates>().is_due() { tauri::async_runtime::spawn(crate::updates::look(app.clone(), false)); }
-        if settings.looks_for_updates && settings.installs_updates { crate::updates::install_quietly(app); }
+        crate::updates::install_quietly(app);
     }
 
     pub fn refresh(app: &AppHandle, force: bool) {

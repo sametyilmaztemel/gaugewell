@@ -255,11 +255,12 @@ pub fn mark_tray(app: &AppHandle, has_news: bool) {
     static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let Some(tray) = app.tray_by_id("tray") else { return };
     if SHOWN.swap(has_news, std::sync::atomic::Ordering::SeqCst) == has_news { return; }
-    let Ok(icon) = tray_icon(has_news) else { return };
     #[cfg(target_os = "macos")]
-    let _ = tray.set_icon_templated(Some(icon));
+    let drawn = tray_icon(has_news).and_then(|icon| tray.set_icon_templated(Some(icon)));
     #[cfg(not(target_os = "macos"))]
-    let _ = tray.set_icon(Some(icon));
+    let drawn = tray_icon(has_news).and_then(|icon| tray.set_icon(Some(icon)));
+    // The next change tries again.
+    if drawn.is_err() { SHOWN.store(!has_news, std::sync::atomic::Ordering::SeqCst); }
 }
 
 fn tray(app: &AppHandle) -> tauri::Result<()> {

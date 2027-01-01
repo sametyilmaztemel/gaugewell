@@ -43,6 +43,9 @@ pub fn introduced(app: &AppHandle) { app.state::<Panel>().waits.store(false, Ord
 
 pub fn is_visible(app: &AppHandle) -> bool { window(app).is_some_and(|w| w.is_visible().unwrap_or(false)) }
 
+/// A normal window can be open behind others, and then nobody reads it.
+pub fn is_seen(app: &AppHandle) -> bool { is_visible(app) && (!IS_WINDOW || window(app).is_some_and(|w| w.is_focused().unwrap_or(false))) }
+
 pub fn hide(app: &AppHandle) {
     introduced(app);
     let Some(window) = window(app) else { return };

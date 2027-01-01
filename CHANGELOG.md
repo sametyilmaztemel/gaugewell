@@ -1,8 +1,8 @@
 # Changes
 
 ## 1.3.0
-- A notification and a dot on the icon say once that a newer version is out. A click on the notification opens the panel.
-- Settings has a new switch, off at first: "Install them by itself while this panel is closed". Gaugewell then updates in the background and tells you afterwards. The Linux `.deb` needs your password, so it always asks.
+- A notification and a dot on the icon say once that a newer version is out. A click on the notification opens the panel, on Windows while it is on the screen.
+- Settings has a new switch, off at first: "Install them by itself while this panel is closed". Gaugewell then updates in the background and tells you afterwards. Where an update needs a password, as with the Linux `.deb`, it always asks.
 
 ## 1.2.2
 - macOS: the app is signed with an Apple certificate and notarized, so it opens without a detour through System Settings. macOS may ask once more for access to saved API keys: choose "Always Allow".

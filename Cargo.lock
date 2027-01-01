@@ -1242,6 +1242,7 @@ dependencies = [
  "chrono",
  "gaugewell-core",
  "keyring",
+ "libc",
  "objc2",
  "objc2-app-kit",
  "serde",
