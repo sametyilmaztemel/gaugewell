@@ -8,6 +8,8 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 const INTERVAL: Duration = Duration::from_secs(24 * 3600);
+/// After a look that failed: the computer may just have been offline.
+const RETRY: Duration = Duration::from_secs(30 * 60);
 
 /// What the panel shows.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -26,7 +28,7 @@ pub struct Status {
 }
 
 #[derive(Default)]
-pub struct Updates { status: Mutex<Status>, found: Mutex<Option<Update>>, looked: Mutex<Option<Instant>> }
+pub struct Updates { status: Mutex<Status>, found: Mutex<Option<Update>>, next_look: Mutex<Option<Instant>> }
 
 impl Updates {
     pub fn status(&self) -> Status { self.status.lock().unwrap().clone() }
@@ -44,18 +46,23 @@ impl Updates {
         true
     }
 
-    pub fn is_due(&self) -> bool { self.looked.lock().unwrap().is_none_or(|t| t.elapsed() > INTERVAL) }
+    pub fn is_due(&self) -> bool { self.next_look.lock().unwrap().is_none_or(|t| Instant::now() >= t) }
 }
 
 /// `asked` tells a look that the user wanted from the daily one, which stays quiet about a missing connection.
 pub async fn look(app: AppHandle, asked: bool) {
     let updates = app.state::<Updates>();
     if !updates.begin(|s| { s.checking = true; s.problem = None; s.is_latest = false; }) { return; }
-    *updates.looked.lock().unwrap() = Some(Instant::now());
     app.state::<App>().changed(&app);
     let before_exit = app.clone();
-    let updater = app.updater_builder().timeout(Duration::from_secs(30)).on_before_exit(move || before_exit.state::<App>().close()).build();
+    let updater = app.updater_builder().timeout(Duration::from_secs(30))
+        // A download may take long, but not stand still.
+        .configure_client(|client| client.read_timeout(Duration::from_secs(30)))
+        // Windows ends the app here. Without the second step its tray icon would stay behind.
+        .on_before_exit(move || { before_exit.state::<App>().close(); before_exit.cleanup_before_exit(); })
+        .build();
     let answer = match updater { Ok(updater) => updater.check().await, Err(error) => Err(error) };
+    *updates.next_look.lock().unwrap() = Some(Instant::now() + if answer.is_ok() { INTERVAL } else { RETRY });
     updates.change(&app, |status| {
         status.checking = false;
         match answer {

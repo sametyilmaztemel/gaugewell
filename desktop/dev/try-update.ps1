@@ -11,8 +11,9 @@ Check 'the older version is another one' ($old -ne $Version)
 
 $data = Join-Path $env:LOCALAPPDATA 'app.gaugewell.desktop'
 New-Item -ItemType Directory -Force $data | Out-Null
-Set-Content "$data\settings.json" "{`"knowsTray`":true,`"lastVersion`":`"$old`"}"
-$process = Start-Process $app '--pinned' -PassThru
+Set-Content "$data\settings.json" "{`"knowsTray`":true,`"lastVersion`":`"0.0.1`"}"
+# The panel opens by itself, because the version of the last start is another one.
+$process = Start-Process $app -PassThru
 $button = $null
 foreach ($try in 1..20) { Start-Sleep 3; $button = Find-Middle 'Update'; if ($button) { break } }
 Picture 'update-found'
@@ -25,5 +26,5 @@ Picture 'updated'
 Check "version $Version is installed" ((Get-Item $app).VersionInfo.ProductVersion -eq $Version)
 $now = Get-Process gaugewell -ErrorAction SilentlyContinue
 Check 'the new version runs' ($null -ne $now -and $process.HasExited)
-Check 'it says that it was updated' (Is-Open $now[0])
+Check 'it says that it was updated' (Find-Text "Gaugewell was updated to $Version")
 Check 'the settings were kept' ((Get-Content "$data\settings.json" -Raw | ConvertFrom-Json).knowsTray)

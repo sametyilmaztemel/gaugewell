@@ -37,3 +37,7 @@ function Is-Open($process) {
     return $false
 }
 function Check($what, $ok) { if ($ok) { "ok: $what" } else { throw "FAILED: $what" } }
+function Find-Text($text) {
+    foreach ($one in [System.Windows.Automation.AutomationElement]::RootElement.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition)) { if ($one.Current.Name -like "$text*") { return $true } }
+    return $false
+}

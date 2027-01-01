@@ -264,11 +264,11 @@ function usagePage() {
 
 /** A newer version, its download, or that it has just been installed. */
 function updateCard() {
-  const { version, progress, installing, problem } = state.update, last = settings().lastVersion;
+  const { version, progress, installing, problem, checking } = state.update, last = settings().lastVersion;
   const card = (text, button) => h("div", { class: "card row" }, h("span", { class: "grow" }, text), button);
   if (installing) return card("Installing the update. Gaugewell starts again by itself.", h("span", { class: "spin" }));
   if (progress !== null) return card(`Downloading Gaugewell ${version}… ${progress}%`, h("span", { class: "spin" }));
-  if (version) return h("div", { class: "card stack" }, h("div", { class: "row" }, h("span", { class: "grow" }, `Gaugewell ${version} is ready to install.`), h("button", { class: "button", onclick: () => invoke("install_update") }, "Update")), problem ? h("div", { class: "small warn" }, problem) : null);
+  if (version) return h("div", { class: "card stack" }, h("div", { class: "row" }, h("span", { class: "grow" }, `Gaugewell ${version} is ready to install.`), h("button", { class: "button", disabled: checking, onclick: () => invoke("install_update") }, "Update")), problem ? h("div", { class: "small warn" }, problem) : null);
   if (settings().knowsTray && last && last !== state.version) return card(`Gaugewell was updated to ${state.version}.`, h("button", { class: "button", onclick: () => change({ lastVersion: state.version }) }, "OK"));
   return null;
 }
@@ -279,7 +279,7 @@ function updateSettings() {
   return h("section", { class: "stack" }, h("h2", {}, "Updates"),
     h("label", { class: "row" }, h("input", { type: "checkbox", checked: settings().looksForUpdates, onchange: (e) => change({ looksForUpdates: e.target.checked }) }), "Look for updates once a day"),
     h("div", { class: "row small" }, h("span", { class: `grow ${problem && !checking ? "warn" : "soft"}` }, text),
-      version ? h("button", { class: "button", disabled: progress !== null || installing, onclick: () => { open(false); invoke("install_update"); } }, "Update") : h("button", { class: "button", disabled: checking, onclick: () => invoke("look_for_update") }, "Check for updates")));
+      version ? h("button", { class: "button", disabled: checking || progress !== null || installing, onclick: () => { open(false); invoke("install_update"); } }, "Update") : h("button", { class: "button", disabled: checking, onclick: () => invoke("look_for_update") }, "Check for updates")));
 }
 
 function settingsPage() {
