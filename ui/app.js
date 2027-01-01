@@ -72,7 +72,7 @@ const claude = () => state.linked.filter((a) => a.kind === "claude");
 
 /** Every account in a fixed order, hidden ones too, so that colours stay put. */
 function allAccounts() {
-  const names = new Set([...Object.keys(usage("all")), ...claude().map((a) => a.name)]);
+  const names = new Set([...Object.keys(usage("all")), ...claude().map((a) => a.name), ...(state.desktop?.profiles ?? []).map((p) => p.account).filter(Boolean)]);
   const unknown = names.delete(UNKNOWN);
   return [...names].sort().concat(unknown ? [UNKNOWN] : []);
 }
@@ -104,7 +104,6 @@ async function signIn(kind, email) {
   say(null);
   try {
     const name = await invoke("sign_in", { kind, email: email ?? null });
-    if (kind === "claude" && isHidden(name)) await change({ hidden: settings().hidden.filter((n) => n !== name) });
     view.notice = email && name !== email ? `The browser was signed in as ${name}, so that account was added.` : `Added ${name}.`;
   } catch (error) { view.notice = String(error); }
   view.waiting = null;
@@ -205,7 +204,7 @@ function chart(shown) {
   const days = Array.from({ length: count }, (_, i) => iso(new Date(today.getFullYear(), today.getMonth(), today.getDate() - count + 1 + i, 12)));
   const byDay = new Map(days.map((d) => [d, []]));
   const order = [...shown, WORKERS, API];
-  for (const item of [...state.summary.days, ...(state.server?.days ?? [])]) if (order.includes(item.account)) byDay.get(item.day)?.push(item);
+  for (const item of [...(state.summary?.days ?? []), ...(state.server?.days ?? [])]) if (order.includes(item.account)) byDay.get(item.day)?.push(item);
   const total = (list) => list.reduce((a, item) => a + sum(item.tokens), 0);
   const largest = Math.max(...days.map((d) => total(byDay.get(d))), 1);
   const power = 10 ** Math.floor(Math.log10(largest)), top = [1, 2, 5, 10].map((m) => m * power).find((v) => v >= largest);
@@ -293,7 +292,7 @@ function worker(account, period) {
       h("span", { class: "dot", style: { background: account.running ? "var(--good)" : "var(--fill)" } }), h("span", {}, `Worker ${account.slot}`), h("span", { class: "grow cut soft" }, account.email ? title(account.email) : "Not signed in"), h("span", { class: "number" }, short(use.total)), h("span", { class: "turn" }, "❯")),
     h("div", { class: "inside stack" },
       account.needsLogin ? h("div", { class: "small warn" }, "Sign-in needed on the server") : days !== null ? h("div", { class: "small warn" }, days === 0 ? "The sign-in ends today" : `The sign-in ends in ${days} ${days === 1 ? "day" : "days"}`) : null,
-      account.limits ? limits({ limits: account.limits, fast: [] }) : account.needsLogin ? null : h("div", { class: "small soft" }, "Limits could not be read"),
+      account.limits ? limits(account) : account.needsLogin ? null : h("div", { class: "small soft" }, "Limits could not be read"),
       isOpen ? [roles.map((r) => row(r.name[0].toUpperCase() + r.name.slice(1), short(r.total), "soft")), roles.length ? h("hr") : null, ranks(use.models), use.messages ? null : h("div", { class: "small soft" }, "No use in this period")] : null));
 }
 
@@ -303,7 +302,7 @@ const dollars = (value) => value.toLocaleString("en-US", { style: "currency", cu
 function apiPart(period) {
   const { status, periods, hasApi, credit } = state.server, lead = status?.lead, use = periods[period];
   if (!hasApi && !lead) return null;
-  const save = async () => { if (!view.draft.trim() || view.busy) return; view.busy = true; say("Reading the server…"); const ok = await attempt("set_credit", { amount: view.draft }); Object.assign(view, { busy: false, ...(ok ? { credit: false, draft: "", notice: null } : {}) }); await load(); };
+  const save = async () => { if (!view.draft.trim() || view.busy) return; const sent = view.draft; view.busy = true; say("Reading the server…"); const ok = await attempt("set_credit", { amount: sent }); view.busy = false; if (ok) { view.notice = null; if (view.credit && view.draft === sent) Object.assign(view, { credit: false, draft: "" }); } await load(); };
   const ask = () => { Object.assign(view, { credit: true, adding: null, renaming: null, draft: "" }); render(); };
   const low = credit && credit.left <= credit.amount * 0.1;
   return h("section", { class: "stack" },
@@ -373,7 +372,7 @@ function usagePage() {
     state.server ? apiPart(period) : null,
     // A sign-in under way has its cancel button here.
     settings().showsProviders || view.waiting || view.adding ? providers() : null,
-    state.desktop && (settings().showsProfiles || state.desktop.stage || state.desktop.pending) ? profilesPart() : null,
+    state.desktop && (settings().showsProfiles || state.desktop.stage || state.desktop.pending || state.desktop.notice) ? profilesPart() : null,
   ];
 }
 
@@ -383,7 +382,7 @@ function updateCard() {
   const card = (text, button) => h("div", { class: "card row" }, h("span", { class: "grow" }, text), button);
   if (installing) return card("Installing the update. Gaugewell starts again by itself.", h("span", { class: "spin" }));
   if (progress !== null) return card(`Downloading Gaugewell ${version}… ${progress}%`, h("span", { class: "spin" }));
-  if (version) return h("div", { class: "card stack" }, h("div", { class: "row" }, h("span", { class: "grow" }, `Gaugewell ${version} is ready to install.`), h("button", { class: "button", disabled: checking, onclick: () => invoke("install_update") }, "Update")), problem ? h("div", { class: "small warn" }, problem) : null);
+  if (version) return h("div", { class: "card stack" }, h("div", { class: "row" }, h("span", { class: "grow" }, `Gaugewell ${version} is ready to install.`), h("button", { class: "button", disabled: checking || !!state.desktop?.stage, onclick: () => invoke("install_update") }, "Update")), problem ? h("div", { class: "small warn" }, problem) : null);
   if (settings().knowsTray && last && last !== state.version) return card(`Gaugewell was updated to ${state.version}.`, h("button", { class: "button", onclick: () => change({ lastVersion: state.version }) }, "OK"));
   return null;
 }
@@ -403,7 +402,7 @@ function updateSettings() {
   return h("section", { class: "stack" }, h("h2", {}, "Updates"),
     h("label", { class: "row" }, h("input", { type: "checkbox", checked: settings().looksForUpdates, onchange: (e) => change({ looksForUpdates: e.target.checked }) }), "Look for updates once a day"),
     h("div", { class: "row small" }, h("span", { class: `grow ${problem && !checking ? "warn" : "soft"}` }, text),
-      version ? h("button", { class: "button", disabled: checking || progress !== null || installing, onclick: () => { open(false); invoke("install_update"); } }, "Update") : h("button", { class: "button", disabled: checking, onclick: () => invoke("look_for_update") }, "Check for updates")));
+      version ? h("button", { class: "button", disabled: checking || progress !== null || installing || !!state.desktop?.stage, onclick: () => { open(false); invoke("install_update"); } }, "Update") : h("button", { class: "button", disabled: checking, onclick: () => invoke("look_for_update") }, "Check for updates")));
 }
 
 function settingsPage() {

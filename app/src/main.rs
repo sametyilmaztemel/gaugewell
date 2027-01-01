@@ -41,7 +41,13 @@ async fn add_key(app: AppHandle, kind: Kind, key: String) -> Answer<String> { aw
 
 #[tauri::command]
 async fn sign_in(app: AppHandle, kind: Kind, email: Option<String>) -> Answer<String> {
-    let result = away(app.clone(), move |a| a.center.sign_in(kind, email.as_deref()).map(|k| k.name).map_err(|e| e.message)).await;
+    let result = away(app.clone(), move |a| {
+        let account = a.center.sign_in(kind, email.as_deref()).map_err(|e| e.message)?;
+        // Signing in to an account that was hidden brings it back.
+        if kind == Kind::Claude { a.change_settings(|s| s.hidden.retain(|h| *h != account.name && Some(h) != account.account_id.as_ref()))?; }
+        Ok(account.name)
+    }).await;
+    App::rescan(&app);
     App::refresh(&app, false);
     result
 }
@@ -68,7 +74,7 @@ fn change_settings(app: AppHandle, state: State<App>, part: Value) -> Answer<()>
 #[tauri::command]
 fn type_email(app: AppHandle, state: State<App>, account: String, email: String) -> Answer<()> {
     state.type_email(&account, &email)?;
-    App::scan(&app);
+    App::rescan(&app);
     Ok(())
 }
 
@@ -96,7 +102,7 @@ async fn on_profiles<T: Send + 'static>(app: AppHandle, work: impl FnOnce(&App, 
 }
 
 #[tauri::command]
-async fn open_profile(app: AppHandle, id: u32) -> Answer<()> { on_profiles(app, move |a, _| a.desktop.open(id, a.settings().syncs_ssh)).await }
+async fn open_profile(app: AppHandle, id: u32) -> Answer<()> { on_profiles(app, move |a, changed| a.desktop.open(id, a.settings().syncs_ssh, changed)).await }
 
 #[tauri::command]
 async fn close_profile(app: AppHandle, id: u32) -> Answer<()> { on_profiles(app, move |a, changed| a.desktop.close(id, changed)).await }
@@ -106,7 +112,7 @@ async fn close_profile(app: AppHandle, id: u32) -> Answer<()> { on_profiles(app,
 async fn update_profile(app: AppHandle, id: u32, agreed: Vec<u32>) -> Answer<()> { on_profiles(app, move |a, changed| a.desktop.update(id, &agreed, changed)).await }
 
 #[tauri::command]
-async fn create_profile(app: AppHandle) -> Answer<String> { on_profiles(app, |a, _| a.desktop.create(a.settings().syncs_ssh)).await }
+async fn create_profile(app: AppHandle) -> Answer<String> { on_profiles(app, |a, changed| a.desktop.create(a.settings().syncs_ssh, changed)).await }
 
 #[tauri::command]
 async fn check_claude(app: AppHandle) -> Answer<()> { on_profiles(app, |a, changed| { a.desktop.check(changed); Ok(()) }).await }
@@ -142,9 +148,34 @@ fn quit(app: AppHandle) -> Answer<()> { leave(&app) }
 
 /// Ends the app, but not while Claude windows are closed for an update: nobody would open them again.
 fn leave(app: &AppHandle) -> Answer<()> {
-    if app.state::<App>().desktop.is_busy() { return Err("You can quit once the Claude profiles are open again.".into()); }
+    if app.state::<App>().desktop.is_working() { return Err("You can quit once the Claude profiles are open again.".into()); }
     app.exit(0);
     Ok(())
+}
+
+/// Cmd+Q, signing out and other apps end an app on macOS without asking it, unless its delegate has this method.
+#[cfg(target_os = "macos")]
+fn guard_quitting(app: &AppHandle) {
+    use objc2::{class, ffi, msg_send, runtime::{AnyObject, Imp, Sel}, sel};
+    static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+    extern "C-unwind" fn should_terminate(_: *mut AnyObject, _: Sel, _: *mut AnyObject) -> usize {
+        let Some(app) = APP.get() else { return 1 };
+        if !app.state::<App>().desktop.is_working() { return 1; }
+        panel::show(app, None);
+        0
+    }
+    let _ = APP.set(app.clone());
+    // SAFETY: on the main thread, with the signature that AppKit documents. The delegate is taken off and put back,
+    // because AppKit may have noted before which methods it has; `delegate` keeps it alive meanwhile.
+    unsafe {
+        let shared: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let delegate: Option<objc2::rc::Retained<AnyObject>> = msg_send![shared, delegate];
+        let Some(delegate) = delegate else { return };
+        let method: extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> usize = should_terminate;
+        ffi::class_addMethod(std::ptr::from_ref(delegate.class()).cast_mut(), sel!(applicationShouldTerminate:), std::mem::transmute::<_, Imp>(method), c"Q@:@".as_ptr());
+        let _: () = msg_send![shared, setDelegate: std::ptr::null::<AnyObject>()];
+        let _: () = msg_send![shared, setDelegate: &*delegate];
+    }
 }
 
 fn main() {
@@ -162,7 +193,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![snapshot, refresh, add_key, sign_in, cancel_sign_in, remove_account, find_existing, change_settings, type_email, set_server, set_credit, open_profile, close_profile, update_profile, create_profile, check_claude, dismiss_notice, look_for_update, install_update, fit, hide, autostart, quit])
         .setup(move |app| {
             #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            { app.set_activation_policy(tauri::ActivationPolicy::Accessory); guard_quitting(app.handle()); }
             let handle = app.handle().clone();
             tray(&handle)?;
             panel::create(&handle)?;

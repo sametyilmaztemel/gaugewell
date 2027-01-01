@@ -72,6 +72,8 @@ pub struct App {
     server: Mutex<Server>,
     server_file: PathBuf,
     scanning: AtomicBool,
+    /// Something changed that a scan already under way does not know.
+    scans_again: AtomicBool,
     reading_limits: AtomicBool,
     reading_server: AtomicBool,
     scanned_at: Mutex<f64>,
@@ -101,7 +103,7 @@ impl App {
         App {
             center: Center::new(paths.clone(), Box::new(SystemVault)), desktop: Desktop::new(&paths), engine: Mutex::new(Engine::new(paths)), reading: Mutex::new(None),
             settings: Mutex::new(settings), settings_problem, settings_file, server: Mutex::new(server), server_file,
-            scanning: AtomicBool::new(false), reading_limits: AtomicBool::new(false), reading_server: AtomicBool::new(false), scanned_at: Mutex::new(0.0),
+            scanning: AtomicBool::new(false), scans_again: AtomicBool::new(false), reading_limits: AtomicBool::new(false), reading_server: AtomicBool::new(false), scanned_at: Mutex::new(0.0),
         }
     }
 
@@ -162,9 +164,15 @@ impl App {
     }
 
     /// Before the app ends: a waiting sign-in is ended and the history is written.
-    pub fn close(&self) { self.center.close(); self.save(); }
-
-    pub fn save(&self) { if let Ok(mut engine) = self.engine.lock() { let _ = engine.save(); } }
+    pub fn close(&self) {
+        self.center.close();
+        // A scan under way holds the history. Nothing is lost without this: the records are read again.
+        if self.reading.lock().unwrap().is_none() { return; }
+        for _ in 0..20 {
+            if let Ok(mut engine) = self.engine.try_lock() { let _ = engine.save(); return; }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
 
     // Reading
 
@@ -202,11 +210,15 @@ impl App {
         App::scan(app);
     }
 
+    /// Scans now, or once more after the scan that is under way.
+    pub fn rescan(app: &AppHandle) { app.state::<App>().scans_again.store(true, Ordering::SeqCst); App::scan(app); }
+
     pub fn scan(app: &AppHandle) {
         let handle = app.clone();
         std::thread::spawn(move || {
             let state = handle.state::<App>();
             let Some(busy) = Busy::take(&state.scanning) else { return };
+            state.scans_again.store(false, Ordering::SeqCst);
             state.changed(&handle);
             // A signed-in account gives its use that carries no email to its email, also after it is signed out.
             let linked: HashMap<String, String> = state.center.list().into_iter().filter(|a| a.kind == Kind::Claude).filter_map(|a| Some((a.account_id?, a.name))).collect();
@@ -215,11 +227,12 @@ impl App {
             let reading = state.engine.lock().unwrap().scan(&settings.known_emails, &settings.typed_emails, &Local::now());
             state.desktop.look(settings.syncs_ssh);
             let accounts = state.desktop.accounts();
-            let _ = state.change_settings(|s| learn(s, &reading, &accounts));
+            let _ = state.change_settings(|s| learn(s, &reading, &settings.typed_emails, &accounts));
             *state.reading.lock().unwrap() = Some(reading);
             *state.scanned_at.lock().unwrap() = now();
             drop(busy);
             state.changed(&handle);
+            if state.scans_again.load(Ordering::SeqCst) { App::scan(&handle); }
         });
     }
 
@@ -303,7 +316,7 @@ impl App {
 
     fn lowest_limit(&self) -> Option<f64> {
         let (hidden, now) = (self.settings().hidden, now());
-        self.center.list().iter().filter(|a| a.kind != Kind::Claude || !hidden.contains(&a.name)).filter_map(|a| a.limits.as_ref())
+        self.center.list().iter().filter(|a| a.kind != Kind::Claude || !hidden.contains(&a.name)).filter_map(|a| a.limits.as_ref()).filter(|l| now - l.read_at < 3600.0)
             // A limit that has reset since the reading says nothing about now.
             .flat_map(|l| l.windows.iter().filter(move |w| w.resets_at.unwrap_or(l.read_at + w.duration.unwrap_or(f64::INFINITY)) > now)).map(|w| (100.0 - w.used).clamp(0.0, 100.0)).reduce(f64::min)
     }
@@ -352,12 +365,15 @@ impl App {
 }
 
 /// What a scan says about accounts: emails that are now certain, and profiles that have changed their account.
-fn learn(settings: &mut Settings, reading: &Reading, profiles: &[(u32, String)]) {
+/// `typed` are the typed emails that the scan started with.
+fn learn(settings: &mut Settings, reading: &Reading, typed_before: &HashMap<String, String>, profiles: &[(u32, String)]) {
     if reading.problem.is_some() && reading.emails.is_empty() { return; }
     settings.known_emails.extend(reading.proven.clone());
     let mut emails = reading.emails.clone();
     // The real email has turned up: what was attached to the typed one follows it.
     settings.typed_emails.retain(|id, typed| {
+        // Corrected while the scan ran: its answer still holds the old one.
+        if typed_before.get(id) != Some(typed) { emails.remove(id); return true; }
         let Some(real) = emails.get(id).filter(|real| *real != typed).cloned() else { return true };
         if !emails.values().any(|e| e == typed) { emails.insert(typed.clone(), real); }
         false
@@ -413,13 +429,22 @@ mod tests {
     }
 
     #[test]
+    fn an_email_corrected_during_a_scan_stays() {
+        let mut s = Settings { typed_emails: [("id".into(), "right@b.c".into())].into(), names: [("right@b.c".into(), "Work".into())].into(), ..Settings::default() };
+        learn(&mut s, &reading(&[("id", "wrong@b.c")]), &HashMap::from([("id".to_string(), "wrong@b.c".to_string())]), &[]);
+        assert_eq!((s.typed_emails["id"].as_str(), s.names["right@b.c"].as_str()), ("right@b.c", "Work"));
+    }
+
+    #[test]
     fn choices_follow_an_account_to_its_email() {
         let mut s = Settings { names: [("id".into(), "Work".into())].into(), hidden: vec!["id".into(), "x".into()], ..Settings::default() };
-        learn(&mut s, &reading(&[("id", "a@b.c")]), &[]);
+        let typed = s.typed_emails.clone();
+        learn(&mut s, &reading(&[("id", "a@b.c")]), &typed, &[]);
         assert_eq!((s.names["a@b.c"].as_str(), s.names.len(), s.hidden), ("Work", 1, vec!["x".to_string(), "a@b.c".to_string()]));
         // The same for an email that was typed and turned out to be another one.
         let mut s = Settings { names: [("typed@b.c".into(), "Work".into())].into(), typed_emails: [("id".into(), "typed@b.c".into())].into(), ..Settings::default() };
-        learn(&mut s, &reading(&[("id", "real@b.c")]), &[]);
+        let typed = s.typed_emails.clone();
+        learn(&mut s, &reading(&[("id", "real@b.c")]), &typed, &[]);
         assert_eq!((s.names["real@b.c"].as_str(), s.typed_emails.len()), ("Work", 0));
     }
 
@@ -427,9 +452,9 @@ mod tests {
     fn a_new_sign_in_shows_a_hidden_account() {
         let mut s = Settings { hidden: vec!["a@b.c".into(), "d@e.f".into()], ..Settings::default() };
         let read = reading(&[("one", "a@b.c"), ("two", "d@e.f")]);
-        learn(&mut s, &read, &[(1, "one".into())]);
+        learn(&mut s, &read, &HashMap::new(), &[(1, "one".into())]);
         assert_eq!(s.hidden.len(), 2, "the first look changes nothing");
-        learn(&mut s, &read, &[(1, "two".into())]);
+        learn(&mut s, &read, &HashMap::new(), &[(1, "two".into())]);
         assert_eq!(s.hidden, ["a@b.c"]);
     }
 

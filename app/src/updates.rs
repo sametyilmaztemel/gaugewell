@@ -82,7 +82,8 @@ pub async fn look(app: AppHandle, asked: bool) {
 pub async fn install(app: AppHandle) {
     let updates = app.state::<Updates>();
     let Some(update) = updates.found.lock().unwrap().clone() else { return };
-    if app.state::<App>().desktop.is_busy() || !updates.begin(|s| { s.progress = Some(0); s.problem = None; }) { return; }
+    if app.state::<App>().desktop.is_working() { updates.change(&app, |s| s.problem = Some("You can update once the Claude profiles are open again.".into())); return; }
+    if !updates.begin(|s| { s.progress = Some(0); s.problem = None; }) { return; }
     app.state::<App>().changed(&app);
     let mut read = 0u64;
     let data = update.download(|count, total| {
@@ -93,7 +94,12 @@ pub async fn install(app: AppHandle) {
     let result = match data {
         Ok(data) => {
             updates.change(&app, |s| { s.progress = None; s.installing = true; });
-            update.install(data)
+            // The end of this app would leave Claude windows closed, so work on them ends first and none begins.
+            let handle = app.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || while !handle.state::<App>().desktop.take() { std::thread::sleep(Duration::from_millis(300)); }).await;
+            let result = update.install(data);
+            if result.is_err() { app.state::<App>().desktop.release(); }
+            result
         }
         Err(error) => Err(error),
     };

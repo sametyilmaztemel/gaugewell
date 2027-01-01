@@ -54,7 +54,7 @@ Its files are in `%LOCALAPPDATA%\app.gaugewell.desktop` on Windows and `~/Librar
 | `servers.json` | Tokens per day, model and worker, and the API cost per day |
 | `sign-ins/` | The folders of the official tools |
 
-None of them holds conversation text. API keys are in the Credential Manager or the Keychain. Cookies are never opened. Claude Desktop's `config.json` also contains its sign-in cache: the file is read for the account id and the rest is dropped.
+None of them holds conversation text. API keys are in the Credential Manager or the Keychain. The macOS app has no Apple certificate yet, so macOS may ask again for access to a saved key after an update: choose "Always Allow". Cookies are never opened. Claude Desktop's `config.json` also contains its sign-in cache: the file is read for the account id and the rest is dropped.
 
 ## Uninstall
 

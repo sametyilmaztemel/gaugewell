@@ -171,11 +171,12 @@ jobs:
           done
           if [ -z "$older" ]; then echo "There is no older release for macOS yet."; exit 0; fi
           tar -xzf older/*.app.tar.gz -C /Applications
+          check() { if "${@:2}"; then echo "ok: $1"; else echo "FAILED: $1"; exit 1; fi; }
           version() { defaults read /Applications/Gaugewell.app/Contents/Info CFBundleShortVersionString; }
           echo "installed: $(version)"
           /Applications/Gaugewell.app/Contents/MacOS/gaugewell --update &
           for _ in $(seq 60); do sleep 2; [ "$(version)" = "${GITHUB_REF_NAME#v}" ] && break; done
           sleep 8
-          [ "$(version)" = "${GITHUB_REF_NAME#v}" ] && echo "ok: version $(version) is installed"
-          pgrep -x gaugewell > /dev/null && echo "ok: the new version runs"
-          codesign --verify --deep --strict /Applications/Gaugewell.app && echo "ok: the app is whole"
+          check "the new version is installed" test "$(version)" = "${GITHUB_REF_NAME#v}"
+          check "it runs" pgrep -x gaugewell
+          check "the app is whole" codesign --verify --deep --strict /Applications/Gaugewell.app

@@ -1,7 +1,7 @@
 # Changes
 
 ## 1.1.0
-- One app for Windows and macOS, from the same code. On macOS it takes the place of version 1.0.0 and can update itself from now on.
+- One app for Windows and macOS, from the same code. On macOS it takes the place of version 1.0.0 and can update itself from now on. It starts its own history from the records that are still on the Mac.
 - macOS: the total in the menu bar, and Claude Desktop profiles: open, close and update them, and add new ones.
 - Worker accounts and API use on an SSH host can be part of the total, with the cost and the balance left.
 - An account without a known email can be named by its email. Names, hidden accounts and known emails follow an account when it changes.

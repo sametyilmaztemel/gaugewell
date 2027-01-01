@@ -119,10 +119,11 @@ impl Status {
                 }).collect(),
                 read_at: self.generated_at, ..Limits::default()
             });
+            let fast: Vec<bool> = limits.iter().flat_map(|l| &l.windows).map(|w| matches!((w.resets_at, w.duration), (Some(r), Some(d)) if crate::pace::is_fast(w.used, r, d, now))).collect();
             // Whole days until the sign-in ends, once that is a week away or less.
             let login_days = account.login_ends.map(|end| ((end - now) / 86_400.0).floor()).filter(|d| *d <= 7.0).map(|d| d.max(0.0));
             let usage: BTreeMap<&str, Value> = account.usage.iter().map(|(period, u)| (period.as_str(), json!({"total": tokens(&u.total).total(), "messages": tokens(&u.total).messages, "roles": ranked(&u.roles), "models": ranked(&u.models)}))).collect();
-            json!({"slot": account.slot, "email": account.email, "needsLogin": account.needs_login, "running": account.running, "limits": limits, "loginDays": login_days, "usage": usage})
+            json!({"slot": account.slot, "email": account.email, "needsLogin": account.needs_login, "running": account.running, "limits": limits, "fast": fast, "loginDays": login_days, "usage": usage})
         }).collect();
         json!({"workers": self.workers, "workerLimit": self.worker_limit, "paused": self.paused, "accounts": accounts, "readAt": self.generated_at,
                "counts": self.counts_toward_total(), "apiRead": self.api_read, "unpriced": self.unpriced, "lead": self.lead().map(|l| json!({"running": l.running, "needsLogin": l.needs_login}))})

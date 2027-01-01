@@ -12,6 +12,12 @@ struct Seen { profiles: Vec<Profile>, limits: HashMap<u32, Limits>, installed: O
 
 pub struct Desktop { support: PathBuf, home: PathBuf, seen: Mutex<Seen>, busy: AtomicBool }
 
+/// The right to touch the windows, let go of however the work ends.
+struct Hold<'a>(&'a Desktop);
+impl Drop for Hold<'_> { fn drop(&mut self) { self.0.seen.lock().unwrap().stage = None; self.0.release(); } }
+
+const BUSY: &str = "Claude is being closed or opened right now, or Gaugewell is being updated. Try again in a moment.";
+
 /// This Mac, for the control of the profiles.
 struct Mac(Vec<Profile>);
 impl System for Mac {
@@ -45,7 +51,19 @@ impl Desktop {
     }
 
     /// Whether Claude windows are being closed or reopened right now. The app must not quit then: closed profiles would never come back.
-    pub fn is_busy(&self) -> bool { self.busy.load(Ordering::SeqCst) }
+    pub fn is_working(&self) -> bool { self.seen.lock().unwrap().stage.is_some() }
+
+    /// Takes the windows for one piece of work. An update of Gaugewell takes them too, because it ends the app.
+    pub fn take(&self) -> bool { !self.busy.swap(true, Ordering::SeqCst) }
+    pub fn release(&self) { self.busy.store(false, Ordering::SeqCst); }
+
+    fn hold(&self, stage: String, changed: &dyn Fn()) -> Result<Hold<'_>, String> {
+        if !self.take() { return Err(BUSY.into()); }
+        let hold = Hold(self);
+        { let mut seen = self.seen.lock().unwrap(); (seen.stage, seen.notice) = (Some(stage), None); }
+        changed();
+        Ok(hold)
+    }
 
     /// Looks at the profiles, and keeps the SSH hosts of closed ones up to date when that is wanted.
     pub fn look(&self, syncs_ssh: bool) {
@@ -56,7 +74,7 @@ impl Desktop {
             profile.running = running.contains_key(&profile.id);
             profile.version = running.get(&profile.id).and_then(|pids| profiles::version(profile, pids));
         }
-        let problem = if syncs_ssh && !self.is_busy() { profiles::sync_ssh(&list, &running).err() } else { None };
+        let problem = if syncs_ssh && !self.busy.load(Ordering::SeqCst) { profiles::sync_ssh(&list, &running).err() } else { None };
         let limits = list.iter().filter_map(|p| Some((p.id, profiles::noted_limits(p)?))).collect();
         // With every profile closed the update is installing itself.
         let (installed, pending) = (profiles::installed(), if running.is_empty() { None } else { profiles::pending(&self.home) });
@@ -86,35 +104,42 @@ impl Desktop {
     fn find(&self, id: u32) -> Result<Profile, String> { self.seen.lock().unwrap().profiles.iter().find(|p| p.id == id).cloned().ok_or_else(|| "This profile is gone".into()) }
 
     /// Runs one piece of work on the windows at a time, and shows its stage.
-    fn work(&self, start: String, changed: &dyn Fn(), action: impl FnOnce(&Control<Mac>, &dyn Fn(Stage)) -> Option<String>) {
-        if self.busy.swap(true, Ordering::SeqCst) { return; }
-        let list = { let mut seen = self.seen.lock().unwrap(); (seen.stage, seen.notice) = (Some(start), None); seen.profiles.clone() };
-        changed();
+    fn work(&self, start: String, changed: &dyn Fn(), action: impl FnOnce(&Control<Mac>, &dyn Fn(Stage)) -> Option<String>) -> Result<(), String> {
+        let _hold = self.hold(start, changed)?;
+        let list = self.seen.lock().unwrap().profiles.clone();
         let notice = action(&Control(Mac(list)), &|stage| {
             self.seen.lock().unwrap().stage = Some(match stage { Stage::Closing => "Closing Claude…", Stage::Installing => "Installing the update…", Stage::Reopening => "Reopening the profiles…" }.into());
             changed();
         });
-        let mut seen = self.seen.lock().unwrap();
-        (seen.stage, seen.notice) = (None, notice);
-        drop(seen);
-        self.busy.store(false, Ordering::SeqCst);
+        self.seen.lock().unwrap().notice = notice;
+        Ok(())
     }
 
-    pub fn open(&self, id: u32, syncs_ssh: bool) -> Result<(), String> {
+    pub fn open(&self, id: u32, syncs_ssh: bool, changed: &dyn Fn()) -> Result<(), String> {
         let profile = self.find(id)?;
-        if self.is_busy() { return Err("Claude is being closed or opened right now".into()); }
+        let _hold = self.hold(format!("Opening {}…", profile.label), changed)?;
+        self.start(&profile, syncs_ssh)
+    }
+
+    fn start(&self, profile: &Profile, syncs_ssh: bool) -> Result<(), String> {
         let list = profiles::list(&self.support);
         let running = profiles::running(&list);
         // A second start of the same folder would damage it.
-        if running.contains_key(&id) { return Ok(()); }
-        if syncs_ssh { profiles::sync_ssh(&list, &running).map_err(|e| e.message)?; }
-        if profiles::open(&profile) { Ok(()) } else { Err(format!("{} could not be opened", profile.label)) }
+        if running.contains_key(&profile.id) { return Ok(()); }
+        // The main profile is where the hosts come from, and where they can be repaired.
+        if syncs_ssh && profile.id > 1 { profiles::sync_ssh(&list, &running).map_err(|e| e.message)?; }
+        if !profiles::open(profile) { return Err(format!("{} could not be opened", profile.label)); }
+        // Until the window's process is there, another click would start it twice.
+        for _ in 0..20 {
+            if profiles::running(&list).contains_key(&profile.id) { break; }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        Ok(())
     }
 
     pub fn close(&self, id: u32, changed: &dyn Fn()) -> Result<(), String> {
         let profile = self.find(id)?;
-        self.work(format!("Closing {}…", profile.label), changed, |control, _| (!control.close(&[id]).is_empty()).then(|| format!("{} has not closed yet. Its window may be asking you something.", profile.label)));
-        Ok(())
+        self.work(format!("Closing {}…", profile.label), changed, |control, _| (!control.close(&[id]).is_empty()).then(|| format!("{} has not closed yet. Its window may be asking you something.", profile.label)))
     }
 
     /// Restarts one profile when that is enough. A downloaded update needs every profile closed.
@@ -125,15 +150,20 @@ impl Desktop {
             None => self.work(format!("Reopening {}…", profile.label), changed, |control, report| Some(sentence(control.restart(id, report), format!("Restarted {}.", profile.label)))),
             Some(version) => self.work("Closing the Claude windows…".into(), changed, |control, report| Some(sentence(control.update(&version, agreed, report), format!("Installed Claude {version}.")))),
         }
-        Ok(())
     }
 
     /// Makes one more profile and opens it, so that another account can sign in there.
-    pub fn create(&self, syncs_ssh: bool) -> Result<String, String> {
+    pub fn create(&self, syncs_ssh: bool, changed: &dyn Fn()) -> Result<String, String> {
         if !profiles::is_supported() || profiles::installed().is_none() { return Err("The Claude app is not installed".into()); }
+        let _hold = self.hold("Opening a new profile…".into(), changed)?;
+        if syncs_ssh {
+            // Hosts that cannot be read stop this before there is a folder.
+            let list = profiles::list(&self.support);
+            profiles::sync_ssh(&list, &profiles::running(&list)).map_err(|e| e.message)?;
+        }
         let profile = profiles::create(&self.support).map_err(|e| e.message)?;
         self.seen.lock().unwrap().profiles.push(profile.clone());
-        self.open(profile.id, syncs_ssh)?;
+        self.start(&profile, syncs_ssh)?;
         Ok(format!("{} is open. Sign in there with the other account.", profile.label))
     }
 
