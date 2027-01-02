@@ -45,6 +45,17 @@ Look back 7 to 120 days. Point at a day to see what each account used. Older rec
 
 <br clear="both">
 
+## Limits over time
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/history-dark.png">
+  <img src="docs/history-light.png" alt="A chart of a weekly limit over the last 30 days, with the days on which it was used up in red" width="400" align="right">
+</picture>
+
+Pick a limit above the chart to see how far it was used on each day. Red is a day on which it ran out. Providers only tell what is left now, so this history starts when you install Gaugewell. On a Mac, readings that the Claude app has noted itself are added.
+
+<br clear="both">
+
 ## Down to the model
 
 <picture>

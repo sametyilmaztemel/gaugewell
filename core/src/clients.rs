@@ -39,7 +39,7 @@ pub struct Amount { pub title: String, pub value: f64, pub currency: Option<Stri
 pub struct Limits { pub windows: Vec<Window>, pub amounts: Vec<Amount>, pub plan: Option<String>, pub read_at: f64 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Identity { pub name: String, pub organization: Option<String>, pub account_id: Option<String>, pub plan: Option<String> }
+pub struct Identity { pub name: String, pub organization: Option<String>, pub organization_id: Option<String>, pub account_id: Option<String>, pub plan: Option<String> }
 
 const HOUR: f64 = 3600.0;
 const WEEK: f64 = 7.0 * 86_400.0;
@@ -58,6 +58,11 @@ fn now(at: DateTime<Utc>) -> f64 { at.timestamp() as f64 }
 pub mod claude {
     use super::*;
 
+    fn profile(session: &Session) -> Value { object(&session.settings_file()).map(|mut s| s["oauthAccount"].take()).unwrap_or_default() }
+
+    /// The organization whose limits are read. Runs nothing.
+    pub fn organization_id(session: &Session) -> Option<String> { text(&profile(session)["organizationUuid"]) }
+
     /// Prints the signed-in account. No token appears in it.
     pub fn identity(session: &Session) -> Result<Identity, Problem> {
         let status: Value = session.run(&["auth", "status", "--json"], Duration::from_secs(30), None)
@@ -65,12 +70,12 @@ pub mod claude {
             .ok_or_else(|| Problem::new("The Claude tool did not answer"))?;
         if status["loggedIn"] != true { return Err(Problem::login("Sign-in needed")); }
         // The profile sits beside Claude Code's settings. The status command may leave it out.
-        let profile = object(&session.settings_file()).map(|mut s| s["oauthAccount"].take()).unwrap_or_default();
+        let profile = profile(session);
         let email = status["email"].as_str().or(profile["emailAddress"].as_str()).and_then(address)
             .ok_or_else(|| Problem::new("Claude did not report the account's email"))?;
         Ok(Identity {
             name: email, organization: text(&status["orgName"]).or_else(|| text(&profile["organizationName"])),
-            account_id: text(&profile["accountUuid"]), plan: capitalized(&status["subscriptionType"]),
+            organization_id: text(&profile["organizationUuid"]), account_id: text(&profile["accountUuid"]), plan: capitalized(&status["subscriptionType"]),
         })
     }
 
@@ -138,7 +143,7 @@ pub mod codex {
         if !account.is_object() { return Err(Problem::login("Sign-in needed")); }
         Ok(Identity {
             name: account["email"].as_str().map_or("Codex".into(), str::to_lowercase), organization: text(&account["workspaceName"]),
-            account_id: None, plan: capitalized(&account["planType"]),
+            organization_id: None, account_id: None, plan: capitalized(&account["planType"]),
         })
     }
 

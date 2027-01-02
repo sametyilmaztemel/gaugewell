@@ -2,7 +2,7 @@ use crate::desktop::Desktop;
 use crate::updates::Updates;
 use crate::vault::SystemVault;
 use chrono::{Local, Utc};
-use gaugewell_core::{center::Center, clients::Kind, engine::{Engine, Reading}, pace, paths::Paths, server::{self, Archive, Credit, History, Status}, transcript, Tokens};
+use gaugewell_core::{center::{Account, Center}, clients::{Kind, Limits}, engine::{Engine, Reading}, pace, paths::Paths, server::{self, Archive, Credit, History, Status}, trail::{Owner, Trails}, transcript, Tokens};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -21,6 +21,8 @@ const SERVER_INTERVAL: Duration = Duration::from_secs(300);
 pub struct Settings {
     pub period: String,
     pub chart_days: u32,
+    /// The limit in the chart. Empty shows tokens.
+    pub chart_limit: String,
     pub shows_chart: bool,
     pub shows_providers: bool,
     pub shows_profiles: bool,
@@ -56,7 +58,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            period: "today".into(), chart_days: 14, shows_chart: true, shows_providers: true, shows_profiles: true, sorts_by_use: false, menu_bar: "today".into(), names: BTreeMap::new(), hidden: vec![],
+            period: "today".into(), chart_days: 14, chart_limit: String::new(), shows_chart: true, shows_providers: true, shows_profiles: true, sorts_by_use: false, menu_bar: "today".into(), names: BTreeMap::new(), hidden: vec![],
             knows_tray: false, looks_for_updates: true, installs_updates: false, announced_version: String::new(), quiet_update: String::new(), last_version: String::new(), server_host: String::new(), credits: BTreeMap::new(), syncs_ssh: false,
             known_emails: HashMap::new(), typed_emails: HashMap::new(), profile_accounts: BTreeMap::new(),
         }
@@ -65,6 +67,10 @@ impl Default for Settings {
 
 #[derive(Default)]
 struct Server { status: Option<Status>, problem: Option<String>, read_at: Option<Instant>, archive: Archive, archive_problem: Option<String>, can_save: bool }
+
+/// Limits over time, and why they could not be read or saved.
+#[derive(Default)]
+struct Past { trails: Trails, problem: Option<String>, can_save: bool }
 
 pub struct App {
     pub center: Center,
@@ -77,6 +83,8 @@ pub struct App {
     settings_file: PathBuf,
     server: Mutex<Server>,
     server_file: PathBuf,
+    past: Mutex<Past>,
+    past_file: PathBuf,
     scanning: AtomicBool,
     /// Something changed that a scan already under way does not know.
     scans_again: AtomicBool,
@@ -106,9 +114,14 @@ impl App {
             Ok(archive) => server.archive = archive,
             Err(error) => { server.can_save = false; server.archive_problem = Some(format!("The server history could not be read and was left as it is: {error}")); }
         }
+        let past_file = paths.data.join("limits.json");
+        let past = match Trails::load(&past_file) {
+            Ok(trails) => Past { trails, problem: None, can_save: true },
+            Err(error) => Past { problem: Some(format!("The history of limits could not be read and was left as it is: {error}")), ..Past::default() },
+        };
         App {
             center: Center::new(paths.clone(), Box::new(SystemVault)), desktop: Desktop::new(&paths), engine: Mutex::new(Engine::new(paths)), reading: Mutex::new(None),
-            settings: Mutex::new(settings), settings_problem, settings_file, server: Mutex::new(server), server_file,
+            settings: Mutex::new(settings), settings_problem, settings_file, server: Mutex::new(server), server_file, past: Mutex::new(past), past_file,
             scanning: AtomicBool::new(false), scans_again: AtomicBool::new(false), reading_limits: AtomicBool::new(false), reading_server: AtomicBool::new(false), scanned_at: Mutex::new(0.0),
         }
     }
@@ -134,7 +147,7 @@ impl App {
         let mut all = json!(self.settings());
         for (key, value) in part {
             // The rest is the app's own business.
-            if !["period", "chartDays", "showsChart", "showsProviders", "showsProfiles", "sortsByUse", "menuBar", "names", "hidden", "knowsTray", "looksForUpdates", "installsUpdates", "lastVersion", "syncsSsh"].contains(&key.as_str()) { continue; }
+            if !["period", "chartDays", "chartLimit", "showsChart", "showsProviders", "showsProfiles", "sortsByUse", "menuBar", "names", "hidden", "knowsTray", "looksForUpdates", "installsUpdates", "lastVersion", "syncsSsh"].contains(&key.as_str()) { continue; }
             all[key] = value;
         }
         let new: Settings = serde_json::from_value(all).map_err(|e| e.to_string())?;
@@ -215,13 +228,14 @@ impl App {
             let state = handle.state::<App>();
             let Some(busy) = Busy::take(&state.reading_limits) else { return };
             state.center.refresh(force, Utc::now());
+            state.keep_limits();
             drop(busy);
             state.changed(&handle);
         });
         let handle = app.clone();
         std::thread::spawn(move || {
             let state = handle.state::<App>();
-            if state.read_server(force) { state.changed(&handle); }
+            if state.read_server(force) { state.keep_limits(); state.changed(&handle); }
         });
         App::scan(app);
     }
@@ -245,11 +259,70 @@ impl App {
             let accounts = state.desktop.accounts();
             let _ = state.change_settings(|s| learn(s, &reading, &settings.typed_emails, &accounts));
             *state.reading.lock().unwrap() = Some(reading);
+            state.keep_limits();
             *state.scanned_at.lock().unwrap() = now();
             drop(busy);
             state.changed(&handle);
             if state.scans_again.load(Ordering::SeqCst) { App::scan(&handle); }
         });
+    }
+
+    /// Adds what was read to the limits over time. Doing it twice changes nothing.
+    fn keep_limits(&self) {
+        let emails = self.emails(self.reading.lock().unwrap().as_ref());
+        let mut read: Vec<(Owner, Option<String>, Limits)> = vec![];
+        // What Claude Desktop noted reaches back before this app.
+        for (id, history) in self.desktop.history() {
+            let Some(email) = emails.get(&id) else { continue };
+            read.extend(history.into_iter().map(|(part, limits)| (Owner { kind: Kind::Claude, account: email.clone(), part }, None, limits)));
+        }
+        // An account from an earlier version learns its organization's id with its next reading, which is soon enough.
+        let linked = self.center.list().into_iter().filter(|a| a.kind != Kind::Claude || a.organization_id.is_some() || a.organization.is_none());
+        read.extend(linked.filter_map(|a| Some((owner(&a), None, a.limits?))));
+        let server = self.server.lock().unwrap();
+        if let Some(status) = &server.status {
+            let host = self.settings().server_host;
+            read.extend(status.all_limits().into_iter().map(|(account, limits)| (Owner { kind: Kind::Claude, account, part: None }, Some(host.clone()), limits)));
+        }
+        drop(server);
+        let mut past = self.past.lock().unwrap();
+        let now = Local::now();
+        let is_new = read.iter().fold(false, |is_new, (owner, host, limits)| past.trails.add(owner, host.as_deref(), limits, &now) | is_new);
+        // One that failed is tried again with the next reading.
+        if past.can_save && (is_new || past.problem.is_some()) {
+            past.problem = past.trails.save(&self.past_file).err().map(|e| format!("The history of limits could not be saved: {e}"));
+        }
+    }
+
+    /// The limits of the accounts that the panel shows. Those of a server stay after an account has left it, like its tokens do.
+    fn limit_days(&self, settings: &Settings, emails: &HashMap<String, String>) -> Vec<Value> {
+        let linked: Vec<(Owner, Option<String>)> = self.center.list().into_iter().map(|a| (owner(&a), a.organization.clone().or(a.limits.and_then(|l| l.plan)))).collect();
+        let profiles: Vec<String> = self.desktop.accounts().into_iter().filter_map(|(_, id)| emails.get(&id).cloned()).collect();
+        let mut shown = self.past.lock().unwrap().trails.view(&Local::now(), |owner, host| {
+            if host.is_some_and(|h| h == settings.server_host) { return true; }
+            let is_here = linked.iter().any(|(l, _)| l == owner || l.kind == owner.kind && l.account == owner.account && match l.kind {
+                Kind::Claude => l.part.is_none() || owner.part.is_none(),
+                // The time on an earlier plan. Without an email the name says nothing about whose it was.
+                Kind::Codex => l.account.contains('@'),
+                _ => false,
+            }) || owner.kind == Kind::Claude && profiles.contains(&owner.account);
+            is_here && !(owner.kind == Kind::Claude && settings.hidden.contains(&owner.account))
+        });
+        // What the part is called, for accounts that have several. The ones that are signed in now come first.
+        for limit in &mut shown {
+            let now = linked.iter().find(|(l, _)| json!(l.kind) == limit["kind"] && json!(l.account) == limit["account"] && json!(l.part) == limit["part"]);
+            let name = now.and_then(|(_, name)| name.clone()).or_else(|| if limit["kind"] == json!(Kind::Codex) { limit["part"].as_str().map(Into::into) } else { None });
+            (limit["partName"], limit["isLinked"]) = (json!(name), json!(now.is_some()));
+        }
+        shown.sort_by_key(|l| l["isLinked"] != true);
+        shown
+    }
+
+    /// Email by account id, as the panel names the accounts.
+    fn emails(&self, reading: Option<&Reading>) -> HashMap<String, String> {
+        let mut emails = self.settings().known_emails;
+        emails.extend(reading.map(|r| r.emails.clone()).unwrap_or_default());
+        emails
     }
 
     // Server
@@ -289,8 +362,9 @@ impl App {
         let host = text.trim();
         if !host.is_empty() && !server::is_valid_host(host) { return Err(format!("This is not an SSH host name: {host}")); }
         if self.settings().server_host == host { return Ok(()); }
-        self.change_settings(|s| s.server_host = host.into())?;
+        // Held over both, so that no answer of the old host is taken for one of the new.
         let mut server = self.server.lock().unwrap();
+        self.change_settings(|s| s.server_host = host.into())?;
         (server.status, server.problem, server.read_at) = (None, None, None);
         Ok(())
     }
@@ -373,17 +447,27 @@ impl App {
         let reading = self.reading.lock().unwrap();
         let server = self.server.lock().unwrap();
         let history = server.archive.hosts.get(&settings.server_host).cloned().unwrap_or_default();
-        let problems: Vec<String> = [reading.as_ref().and_then(|r| r.problem.clone()), self.center.problem(), self.settings_problem.as_ref().map(|p| format!("The settings could not be read: {p}")), server.archive_problem.clone()].into_iter().flatten().collect();
+        let problems: Vec<String> = [reading.as_ref().and_then(|r| r.problem.clone()), self.center.problem(), self.settings_problem.as_ref().map(|p| format!("The settings could not be read: {p}")), server.archive_problem.clone(), self.past.lock().unwrap().problem.clone()].into_iter().flatten().collect();
         let host = (!settings.server_host.is_empty()).then(|| json!({
             "host": settings.server_host, "status": server.status.as_ref().map(|s| s.view(now)), "problem": server.problem, "periods": history.view(today, server.status.as_ref()), "days": history.chart(today), "hasApi": history.has_api(),
             "credit": settings.credits.get(&settings.server_host).map(|c| json!({"amount": c.amount, "left": c.left(&history), "enteredAt": c.entered_at})),
         }));
         json!({
-            "version": env!("CARGO_PKG_VERSION"), "system": std::env::consts::OS, "now": now, "today": today, "summary": reading.as_ref().map(|r| &r.summary), "linked": linked, "server": host,
+            "version": env!("CARGO_PKG_VERSION"), "system": std::env::consts::OS, "now": now, "today": today, "summary": reading.as_ref().map(|r| &r.summary), "linked": linked, "limitDays": self.limit_days(&settings, &self.emails(reading.as_ref())), "server": host,
             "desktop": self.desktop.view(reading.as_ref().map(|r| &r.emails)),
             "settings": settings, "scanning": self.scanning.load(Ordering::SeqCst), "scannedAt": *self.scanned_at.lock().unwrap(), "problems": problems,
         })
     }
+}
+
+/// Whose limits an account's are. Keys have only a name that the next one may get too, and one email can have several Codex plans.
+fn owner(account: &Account) -> Owner {
+    let part = match account.kind {
+        Kind::Claude => account.organization_id.clone(),
+        Kind::Codex => account.organization.clone().or_else(|| account.limits.as_ref()?.plan.clone()),
+        _ => Some(account.id.clone()),
+    };
+    Owner { kind: account.kind, account: account.name.clone(), part }
 }
 
 /// What a scan says about accounts: emails that are now certain, and profiles that have changed their account.
@@ -510,6 +594,67 @@ mod tests {
         assert_eq!(app.settings().typed_emails["11111111-1111-4111-8111-111111111111"], "newer@example.com");
         assert!(app.set_server("-oProxyCommand=x").is_err() && app.set_server(" build-box ").is_ok() && app.settings().server_host == "build-box");
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn noted_limits_are_kept_for_the_accounts_that_are_shown() {
+        let (app, folder) = app("limits");
+        let now = now();
+        let status = json!({"version": 1, "generatedAt": now, "workers": 1, "workerLimit": 1, "paused": false, "accounts": [{"slot": 1, "email": "W@b.c", "needsLogin": false, "limitsRead": true, "loginEnds": null, "running": 0, "usage": {},
+            "windows": [{"title": "Week", "used": 60, "resetsAt": null, "seconds": 604800}]}]});
+        app.change_settings(|s| s.server_host = "box".into()).unwrap();
+        app.server.lock().unwrap().status = Some(Status::parse(&status.to_string()).unwrap());
+        app.keep_limits();
+        let days = |app: &App| { let emails = app.emails(app.reading.lock().unwrap().as_ref()); app.limit_days(&app.settings(), &emails) };
+        let shown = days(&app);
+        assert_eq!((shown.len(), shown[0]["account"].as_str(), shown[0]["title"].as_str()), (1, Some("w@b.c"), Some("Week")));
+        // Kept across a start, and left out once the server is.
+        let again = App::new(Paths::under(&folder));
+        assert_eq!(days(&again).len(), 1);
+        again.change_settings(|s| s.server_host.clear()).unwrap();
+        assert!(days(&again).is_empty());
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn an_earlier_plan_stays_and_an_unknown_organization_waits() {
+        let folder = std::env::temp_dir().join(format!("gaugewell-plans-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let read = |kind: &str, plan: &str, more: Value| {
+            let mut account = json!({"id": "1", "kind": kind, "name": "a@b.c", "organization": null, "accountId": null, "problem": null, "needsLogin": false, "existing": false, "failures": 0, "nextRead": 0.0,
+                "limits": {"windows": [{"title": "Week", "used": 50.0, "resetsAt": null, "duration": null}], "amounts": [], "plan": plan, "readAt": now()}});
+            account.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            std::fs::create_dir_all(folder.join("Gaugewell")).unwrap();
+            std::fs::write(folder.join("Gaugewell/accounts.json"), json!({"accounts": [account]}).to_string()).unwrap();
+            let app = App::new(Paths::under(&folder));
+            assert_eq!(app.center.list().len(), 1);
+            app.keep_limits();
+            app.limit_days(&app.settings(), &HashMap::new())
+        };
+        read("codex", "Plus", json!({}));
+        let shown = read("codex", "Pro", json!({}));
+        assert_eq!(shown.iter().map(|l| l["partName"].as_str().unwrap()).collect::<Vec<_>>(), ["Pro", "Plus"]);
+        assert!(read("claude", "Max", json!({"organization": "Acme"})).is_empty(), "its organization's id is not known yet");
+        assert_eq!(read("claude", "Max", json!({"organization": "Acme", "organizationId": "o"}))[0]["partName"], "Acme");
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn notes_of_claude_desktop_follow_a_typed_email() {
+        if !gaugewell_core::profiles::is_supported() { return; }
+        let (app, folder) = app("notes");
+        let profile = folder.join("Desktop profiles/Claude");
+        std::fs::create_dir_all(profile.join("claude-code-sessions/one/org")).unwrap();
+        std::fs::write(profile.join("config.json"), r#"{"lastKnownAccountUuid":"one"}"#).unwrap();
+        std::fs::write(profile.join("plan-usage-history.json"), json!({"samples": [{"t": (now() - 9e4) * 1000.0, "org": "org", "u": {"fh": 12, "sd": 40}}]}).to_string()).unwrap();
+        app.desktop.look(false);
+        for email in ["typed@b.c", "right@b.c"] {
+            *app.reading.lock().unwrap() = Some(reading(&[("one", email)]));
+            app.keep_limits();
+            let shown = app.limit_days(&app.settings(), &app.emails(app.reading.lock().unwrap().as_ref()));
+            assert_eq!(shown.iter().map(|l| l["account"].as_str().unwrap()).collect::<Vec<_>>(), [email, email]);
+        }
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]

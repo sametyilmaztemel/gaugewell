@@ -85,17 +85,26 @@ pub fn version(profile: &Profile, pids: &BTreeSet<i32>) -> Option<String> {
 }
 
 /// The last limits that Claude Desktop noted for the profile's account. It notes them seldom, so this stands in only where nothing else is known.
-pub fn noted_limits(profile: &Profile) -> Option<Limits> {
-    let history = object(&profile.folder.join("plan-usage-history.json"))?;
+pub fn noted_limits(profile: &Profile) -> Option<Limits> { notes(profile).pop().flatten().map(|(_, limits)| limits) }
+
+/// Everything that Claude Desktop noted for the profile's account, oldest first and with the organization's id.
+pub fn noted_history(profile: &Profile) -> Vec<(Option<String>, Limits)> { notes(profile).into_iter().flatten().collect() }
+
+/// Nothing stands for a note of another account or one without limits.
+fn notes(profile: &Profile) -> Vec<Option<(Option<String>, Limits)>> {
+    let history = object(&profile.folder.join("plan-usage-history.json")).unwrap_or_default();
     let time = |s: &serde_json::Value| s["t"].as_f64().unwrap_or(0.0);
-    let last = history["samples"].as_array()?.iter().max_by(|a, b| time(a).total_cmp(&time(b))).filter(|s| time(s) > 0.0)?;
-    // The organizations of an account appear as folders. A note from any other one is not this account's.
-    if let Some(organization) = last["org"].as_str() {
-        if !profile.folder.join("claude-code-sessions").join(profile.account_id.as_ref()?).join(organization).is_dir() { return None; }
-    }
-    let window = |title: &str, key: &str, duration: f64| last["u"][key].as_f64().map(|used| Window { title: title.into(), used, resets_at: None, duration: Some(duration) });
-    let windows: Vec<Window> = [window("5 hours", "fh", 18_000.0), window("Week", "sd", 604_800.0)].into_iter().flatten().collect();
-    (!windows.is_empty()).then(|| Limits { windows, read_at: time(last) / 1000.0, ..Limits::default() })
+    let mut samples: Vec<&serde_json::Value> = history["samples"].as_array().into_iter().flatten().filter(|s| time(s) > 0.0).collect();
+    samples.sort_by(|a, b| time(a).total_cmp(&time(b)));
+    samples.into_iter().map(|sample| {
+        // The organizations of an account appear as folders. A note from any other one is not this account's.
+        if let Some(organization) = sample["org"].as_str() {
+            if !profile.folder.join("claude-code-sessions").join(profile.account_id.as_ref()?).join(organization).is_dir() { return None; }
+        }
+        let window = |title: &str, key: &str, duration: f64| sample["u"][key].as_f64().map(|used| Window { title: title.into(), used, resets_at: None, duration: Some(duration) });
+        let windows: Vec<Window> = [window("5 hours", "fh", 18_000.0), window("Week", "sd", 604_800.0)].into_iter().flatten().collect();
+        (!windows.is_empty()).then(|| (sample["org"].as_str().map(Into::into), Limits { windows, read_at: time(sample) / 1000.0, ..Limits::default() }))
+    }).collect()
 }
 
 fn bundle_version(app: &Path) -> Option<String> {
@@ -365,6 +374,7 @@ mod tests {
         let profiles = list(&root);
         assert_eq!(profiles[0].account_id.as_deref(), Some("one"));
         assert_eq!(noted_limits(&profiles[0]).unwrap().windows.iter().map(|w| w.used).collect::<Vec<_>>(), [12.0, 40.0]);
+        assert_eq!(noted_history(&profiles[0]).iter().map(|(o, l)| (o.as_deref(), l.read_at, l.windows[0].used)).collect::<Vec<_>>(), [(Some("org"), 1.0, 99.0), (Some("org"), 2.0, 12.0)]);
         write("Claude/plan-usage-history.json", r#"{"samples":[{"t":2000,"org":"another","u":{"fh":12}}]}"#);
         assert!(noted_limits(&profiles[0]).is_none());
         assert_eq!(sync_ssh(&profiles, &[(4, [9].into())].into()).unwrap(), 1, "an open profile is left alone");

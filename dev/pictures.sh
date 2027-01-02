@@ -9,7 +9,7 @@ profile="$(mktemp -d)"; trap 'kill $server; rm -rf "$profile"' EXIT
 sleep 1
 chrome_does() { "$chrome" --headless=new --user-data-dir="$profile" --hide-scrollbars --force-device-scale-factor=2 --default-background-color=00000000 --virtual-time-budget=2500 "$@" 2>/dev/null; }
 for scheme in dark light; do
-  for shot in panel chart models limits; do
+  for shot in panel chart history models limits; do
     page="http://127.0.0.1:$port/dev/preview.html?shot=$shot" colours="--blink-settings=preferredColorScheme=$([ $scheme = dark ] && echo 0 || echo 1)"
     height=$(chrome_does --window-size=500,1400 "$colours" --dump-dom "$page" | sed -n 's/.*data-height="\([0-9]*\)".*/\1/p' | head -1)
     chrome_does --window-size=500,"$height" "$colours" --screenshot="$out/$shot-$scheme.png" "$page" >/dev/null

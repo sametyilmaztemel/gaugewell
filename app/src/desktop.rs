@@ -7,8 +7,11 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
+/// Limits with the id of their organization.
+type Noted = Vec<(Option<String>, Limits)>;
+
 #[derive(Default)]
-struct Seen { profiles: Vec<Profile>, limits: HashMap<u32, Limits>, installed: Option<String>, pending: Option<String>, stage: Option<String>, notice: Option<String>, checking: bool }
+struct Seen { profiles: Vec<Profile>, limits: HashMap<u32, Limits>, history: Vec<(String, Noted)>, installed: Option<String>, pending: Option<String>, stage: Option<String>, notice: Option<String>, checking: bool }
 
 pub struct Desktop { support: PathBuf, home: PathBuf, seen: Mutex<Seen>, busy: AtomicBool }
 
@@ -76,15 +79,19 @@ impl Desktop {
         }
         let problem = if syncs_ssh && !self.busy.load(Ordering::SeqCst) { profiles::sync_ssh(&list, &running).err() } else { None };
         let limits = list.iter().filter_map(|p| Some((p.id, profiles::noted_limits(p)?))).collect();
+        let history = list.iter().filter_map(|p| Some((p.account_id.clone()?, profiles::noted_history(p)))).collect();
         // With every profile closed the update is installing itself.
         let (installed, pending) = (profiles::installed(), if running.is_empty() { None } else { profiles::pending(&self.home) });
         let mut seen = self.seen.lock().unwrap();
-        (seen.profiles, seen.limits, seen.installed, seen.pending) = (list, limits, installed, pending);
+        (seen.profiles, seen.limits, seen.history, seen.installed, seen.pending) = (list, limits, history, installed, pending);
         if let Some(problem) = problem { seen.notice = Some(problem.message); }
     }
 
     /// The account id of each profile.
     pub fn accounts(&self) -> Vec<(u32, String)> { self.seen.lock().unwrap().profiles.iter().filter_map(|p| Some((p.id, p.account_id.clone()?))).collect() }
+
+    /// All limits that Claude Desktop noted, by account id.
+    pub fn history(&self) -> Vec<(String, Noted)> { self.seen.lock().unwrap().history.clone() }
 
     pub fn view(&self, emails: Option<&HashMap<String, String>>) -> Option<Value> {
         let seen = self.seen.lock().unwrap();

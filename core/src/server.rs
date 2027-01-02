@@ -112,16 +112,25 @@ impl Status {
     pub fn counts_toward_total(&self) -> bool { self.days.is_some() }
     pub fn lead(&self) -> Option<&Account> { self.accounts.iter().find(|a| a.uses_key) }
 
+    fn limits(&self, account: &Account) -> Option<Limits> {
+        account.limits_read.then(|| Limits {
+            windows: account.windows.iter().map(|w| Window {
+                title: w.title.clone(), used: w.used, duration: Some(w.seconds),
+                resets_at: w.resets_at.as_deref().and_then(|t| DateTime::parse_from_rfc3339(t).ok()).map(|t| t.timestamp() as f64),
+            }).collect(),
+            read_at: self.generated_at, ..Limits::default()
+        })
+    }
+
+    /// The limits that were read, by email.
+    pub fn all_limits(&self) -> Vec<(String, Limits)> {
+        self.accounts.iter().filter(|a| !a.uses_key && !a.email.is_empty()).filter_map(|a| Some((a.email.to_lowercase(), self.limits(a)?))).collect()
+    }
+
     /// What the panel shows of the workers.
     pub fn view(&self, now: f64) -> Value {
         let accounts: Vec<Value> = self.accounts.iter().filter(|a| !a.uses_key).map(|account| {
-            let limits = account.limits_read.then(|| Limits {
-                windows: account.windows.iter().map(|w| Window {
-                    title: w.title.clone(), used: w.used, duration: Some(w.seconds),
-                    resets_at: w.resets_at.as_deref().and_then(|t| DateTime::parse_from_rfc3339(t).ok()).map(|t| t.timestamp() as f64),
-                }).collect(),
-                read_at: self.generated_at, ..Limits::default()
-            });
+            let limits = self.limits(account);
             let fast: Vec<bool> = limits.iter().flat_map(|l| &l.windows).map(|w| matches!((w.resets_at, w.duration), (Some(r), Some(d)) if crate::pace::is_fast(w.used, r, d, now))).collect();
             // Whole days until the sign-in ends, once that is a week away or less.
             let login_days = account.login_ends.map(|end| ((end - now) / 86_400.0).floor()).filter(|d| *d <= 7.0).map(|d| d.max(0.0));
