@@ -255,7 +255,9 @@ function chart(shown) {
     onpointermove: (e) => { const box = svg.getBoundingClientRect(), x = (e.clientX - box.left) * width / box.width; point(x >= 0 && x < plot && e.clientY >= box.top ? days[Math.floor(x / step)] : null); },
     onpointerleave: () => point(null) }, svg, popup);
   if (view.day && days.includes(view.day)) queueMicrotask(() => point(view.day));
-  const option = (l) => h("option", { value: l.id, selected: l === limit }, l.title);
+  // The current Codex plan is chosen as such, so that the chart follows to the next one. An earlier plan is chosen by its name.
+  const follows = (l) => l.kind === "codex" && l.isLinked && past.filter((o) => o.isLinked && same(o, [l.kind, l.account, , l.title])).length === 1;
+  const option = (l) => h("option", { value: follows(l) ? JSON.stringify([l.kind, l.account, null, l.title]) : l.id, selected: l === limit }, l.title);
   return h("section", { class: "stack" }, h("div", { class: "row small soft" },
     past.length ? h("select", { "aria-label": "Chart of", ...picking, onchange: (e) => { view.picking = 0; change({ chartLimit: e.target.value }); } }, hasTokens ? h("option", { value: "", selected: !limit }, "Tokens") : null,
       [...new Map(past.map((l) => [l.group, l.owner]))].map(([group, owner]) => h("optgroup", { label: owner }, past.filter((l) => l.group === group).map(option)))) : null,
