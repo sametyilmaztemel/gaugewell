@@ -199,11 +199,17 @@ function accountRow(account, tokens, models, largest) {
       account === UNKNOWN ? h("div", { class: "small faint" }, "Sessions whose records do not name an account.") : h("button", { class: "link small", onclick: rename }, "Rename…")) : null);
 }
 
-/** The limits that have been read over time, each with the name of its account. */
+/** The limits that have been read over time. Each belongs to a group: an account, or one organization or plan of it. */
 function pastLimits() {
-  const owner = (l) => (l.kind === "claude" ? title(l.account) : ((name) => l.account.startsWith(name) ? l.account : `${name} · ${l.account}`)(KINDS.find(([k]) => k === l.kind)[1]));
-  const parts = (l) => new Set(state.limitDays.filter((o) => o.kind === l.kind && o.account === l.account).map((o) => o.part)).size;
-  return state.limitDays.map((l) => ({ ...l, owner: owner(l) + (parts(l) > 1 ? ` · ${l.partName ?? "other organization"}` : "") }));
+  const group = (l) => JSON.stringify([l.kind, l.account, l.part]), groups = new Map(state.limitDays.map((l) => [group(l), l]));
+  const name = (l) => {
+    const provider = KINDS.find(([k]) => k === l.kind)[1], base = l.kind === "claude" ? title(l.account) : l.account.startsWith(provider) ? l.account : `${provider} · ${l.account}`;
+    const parts = [...groups.values()].filter((o) => o.kind === l.kind && o.account === l.account);
+    if (parts.length < 2 || isKey(l.kind)) return base;
+    const unnamed = parts.filter((o) => !o.partName).findIndex((o) => o.part === l.part);
+    return `${base} · ${l.partName ?? `other ${l.kind === "codex" ? "plan" : "organization"}${unnamed ? ` ${unnamed + 1}` : ""}`}`;
+  };
+  return state.limitDays.map((l) => ({ ...l, group: group(l), owner: name(l) }));
 }
 
 function parsed(id) { try { return [...JSON.parse(id)]; } catch { return []; } }
@@ -252,7 +258,7 @@ function chart(shown) {
   const option = (l) => h("option", { value: l.id, selected: l === limit }, l.title);
   return h("section", { class: "stack" }, h("div", { class: "row small soft" },
     past.length ? h("select", { "aria-label": "Chart of", ...picking, onchange: (e) => { view.picking = 0; change({ chartLimit: e.target.value }); } }, hasTokens ? h("option", { value: "", selected: !limit }, "Tokens") : null,
-      [...new Set(past.map((l) => l.owner))].map((owner) => h("optgroup", { label: owner }, past.filter((l) => l.owner === owner).map(option)))) : null,
+      [...new Map(past.map((l) => [l.group, l.owner]))].map(([group, owner]) => h("optgroup", { label: owner }, past.filter((l) => l.group === group).map(option)))) : null,
     h("select", { "aria-label": "Chart range", ...picking, onchange: (e) => { view.picking = 0; change({ chartDays: Number(e.target.value) }); } }, RANGES.map((r) => h("option", { value: r, selected: r === count }, `Last ${r} days`))),
     side), wrap);
 }
@@ -285,7 +291,7 @@ function limitDays(limit, past) {
     label: `Highest use of the limit ${limit.title} per day, ${limit.owner}`, scale: (v) => `${v}%`, top: 100,
     bars: (day) => limit.days[day] ? [[limit.days[day].used, isOut(limit.days[day]) ? "var(--bad)" : fill]] : [],
     details: (day) => {
-      const used = limit.days[day], others = past.filter((l) => l !== limit && l.owner === limit.owner && l.days[day]);
+      const used = limit.days[day], others = past.filter((l) => l !== limit && l.group === limit.group && l.days[day]);
       return [used ? text(used) : "", [h("div", { class: "soft" }, used ? `${limit.title} · highest at ${clock(used)}` : `${limit.title} · not read on this day`),
         others.length ? h("hr") : null, ...others.map((l) => h("div", { class: "row" }, h("span", { class: "grow cut" }, l.title), h("span", { class: "number" }, text(l.days[day]))))].filter(Boolean)];
     },

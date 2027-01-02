@@ -269,14 +269,16 @@ impl App {
 
     /// Adds what was read to the limits over time. Doing it twice changes nothing.
     fn keep_limits(&self) {
-        let settings = self.settings();
+        let emails = self.emails(self.reading.lock().unwrap().as_ref());
         let mut read: Vec<(Owner, Option<String>, Limits)> = vec![];
         // What Claude Desktop noted reaches back before this app.
         for (id, history) in self.desktop.history() {
-            let Some(email) = settings.known_emails.get(&id) else { continue };
+            let Some(email) = emails.get(&id) else { continue };
             read.extend(history.into_iter().map(|(part, limits)| (Owner { kind: Kind::Claude, account: email.clone(), part }, None, limits)));
         }
-        read.extend(self.center.list().into_iter().filter_map(|a| Some((owner(&a), None, a.limits?))));
+        // An account from an earlier version learns its organization's id with its next reading, which is soon enough.
+        let linked = self.center.list().into_iter().filter(|a| a.kind != Kind::Claude || a.organization_id.is_some() || a.organization.is_none());
+        read.extend(linked.filter_map(|a| Some((owner(&a), None, a.limits?))));
         let server = self.server.lock().unwrap();
         if let Some(status) = &server.status {
             let host = self.settings().server_host;
@@ -293,17 +295,34 @@ impl App {
     }
 
     /// The limits of the accounts that the panel shows. Those of a server stay after an account has left it, like its tokens do.
-    fn limit_days(&self, settings: &Settings) -> Vec<Value> {
+    fn limit_days(&self, settings: &Settings, emails: &HashMap<String, String>) -> Vec<Value> {
         let linked: Vec<(Owner, Option<String>)> = self.center.list().into_iter().map(|a| (owner(&a), a.organization.clone().or(a.limits.and_then(|l| l.plan)))).collect();
-        let profiles: Vec<String> = self.desktop.accounts().into_iter().filter_map(|(_, id)| settings.known_emails.get(&id).cloned()).collect();
+        let profiles: Vec<String> = self.desktop.accounts().into_iter().filter_map(|(_, id)| emails.get(&id).cloned()).collect();
         let mut shown = self.past.lock().unwrap().trails.view(&Local::now(), |owner, host| {
             if host.is_some_and(|h| h == settings.server_host) { return true; }
-            let is_here = linked.iter().any(|(l, _)| l == owner || l.kind == Kind::Claude && l.kind == owner.kind && l.account == owner.account && (l.part.is_none() || owner.part.is_none())) || owner.kind == Kind::Claude && profiles.contains(&owner.account);
+            let is_here = linked.iter().any(|(l, _)| l == owner || l.kind == owner.kind && l.account == owner.account && match l.kind {
+                Kind::Claude => l.part.is_none() || owner.part.is_none(),
+                // The time on an earlier plan. Without an email the name says nothing about whose it was.
+                Kind::Codex => l.account.contains('@'),
+                _ => false,
+            }) || owner.kind == Kind::Claude && profiles.contains(&owner.account);
             is_here && !(owner.kind == Kind::Claude && settings.hidden.contains(&owner.account))
         });
-        // What the part is called, for accounts that have several.
-        for limit in &mut shown { limit["partName"] = json!(linked.iter().find(|(l, _)| json!(l.kind) == limit["kind"] && json!(l.account) == limit["account"] && json!(l.part) == limit["part"]).and_then(|(_, name)| name.clone())); }
+        // What the part is called, for accounts that have several. The ones that are signed in now come first.
+        for limit in &mut shown {
+            let now = linked.iter().find(|(l, _)| json!(l.kind) == limit["kind"] && json!(l.account) == limit["account"] && json!(l.part) == limit["part"]);
+            let name = now.and_then(|(_, name)| name.clone()).or_else(|| if limit["kind"] == json!(Kind::Codex) { limit["part"].as_str().map(Into::into) } else { None });
+            (limit["partName"], limit["isLinked"]) = (json!(name), json!(now.is_some()));
+        }
+        shown.sort_by_key(|l| l["isLinked"] != true);
         shown
+    }
+
+    /// Email by account id, as the panel names the accounts.
+    fn emails(&self, reading: Option<&Reading>) -> HashMap<String, String> {
+        let mut emails = self.settings().known_emails;
+        emails.extend(reading.map(|r| r.emails.clone()).unwrap_or_default());
+        emails
     }
 
     // Server
@@ -434,7 +453,7 @@ impl App {
             "credit": settings.credits.get(&settings.server_host).map(|c| json!({"amount": c.amount, "left": c.left(&history), "enteredAt": c.entered_at})),
         }));
         json!({
-            "version": env!("CARGO_PKG_VERSION"), "system": std::env::consts::OS, "now": now, "today": today, "summary": reading.as_ref().map(|r| &r.summary), "linked": linked, "limitDays": self.limit_days(&settings), "server": host,
+            "version": env!("CARGO_PKG_VERSION"), "system": std::env::consts::OS, "now": now, "today": today, "summary": reading.as_ref().map(|r| &r.summary), "linked": linked, "limitDays": self.limit_days(&settings, &self.emails(reading.as_ref())), "server": host,
             "desktop": self.desktop.view(reading.as_ref().map(|r| &r.emails)),
             "settings": settings, "scanning": self.scanning.load(Ordering::SeqCst), "scannedAt": *self.scanned_at.lock().unwrap(), "problems": problems,
         })
@@ -586,13 +605,55 @@ mod tests {
         app.change_settings(|s| s.server_host = "box".into()).unwrap();
         app.server.lock().unwrap().status = Some(Status::parse(&status.to_string()).unwrap());
         app.keep_limits();
-        let shown = app.limit_days(&app.settings());
+        let days = |app: &App| { let emails = app.emails(app.reading.lock().unwrap().as_ref()); app.limit_days(&app.settings(), &emails) };
+        let shown = days(&app);
         assert_eq!((shown.len(), shown[0]["account"].as_str(), shown[0]["title"].as_str()), (1, Some("w@b.c"), Some("Week")));
         // Kept across a start, and left out once the server is.
         let again = App::new(Paths::under(&folder));
-        assert_eq!(again.limit_days(&again.settings()).len(), 1);
+        assert_eq!(days(&again).len(), 1);
         again.change_settings(|s| s.server_host.clear()).unwrap();
-        assert!(again.limit_days(&again.settings()).is_empty());
+        assert!(days(&again).is_empty());
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn an_earlier_plan_stays_and_an_unknown_organization_waits() {
+        let folder = std::env::temp_dir().join(format!("gaugewell-plans-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let read = |kind: &str, plan: &str, more: Value| {
+            let mut account = json!({"id": "1", "kind": kind, "name": "a@b.c", "organization": null, "accountId": null, "problem": null, "needsLogin": false, "existing": false, "failures": 0, "nextRead": 0.0,
+                "limits": {"windows": [{"title": "Week", "used": 50.0, "resetsAt": null, "duration": null}], "amounts": [], "plan": plan, "readAt": now()}});
+            account.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            std::fs::create_dir_all(folder.join("Gaugewell")).unwrap();
+            std::fs::write(folder.join("Gaugewell/accounts.json"), json!({"accounts": [account]}).to_string()).unwrap();
+            let app = App::new(Paths::under(&folder));
+            assert_eq!(app.center.list().len(), 1);
+            app.keep_limits();
+            app.limit_days(&app.settings(), &HashMap::new())
+        };
+        read("codex", "Plus", json!({}));
+        let shown = read("codex", "Pro", json!({}));
+        assert_eq!(shown.iter().map(|l| l["partName"].as_str().unwrap()).collect::<Vec<_>>(), ["Pro", "Plus"]);
+        assert!(read("claude", "Max", json!({"organization": "Acme"})).is_empty(), "its organization's id is not known yet");
+        assert_eq!(read("claude", "Max", json!({"organization": "Acme", "organizationId": "o"}))[0]["partName"], "Acme");
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn notes_of_claude_desktop_follow_a_typed_email() {
+        if !gaugewell_core::profiles::is_supported() { return; }
+        let (app, folder) = app("notes");
+        let profile = folder.join("Desktop profiles/Claude");
+        std::fs::create_dir_all(profile.join("claude-code-sessions/one/org")).unwrap();
+        std::fs::write(profile.join("config.json"), r#"{"lastKnownAccountUuid":"one"}"#).unwrap();
+        std::fs::write(profile.join("plan-usage-history.json"), json!({"samples": [{"t": (now() - 9e4) * 1000.0, "org": "org", "u": {"fh": 12, "sd": 40}}]}).to_string()).unwrap();
+        app.desktop.look(false);
+        for email in ["typed@b.c", "right@b.c"] {
+            *app.reading.lock().unwrap() = Some(reading(&[("one", email)]));
+            app.keep_limits();
+            let shown = app.limit_days(&app.settings(), &app.emails(app.reading.lock().unwrap().as_ref()));
+            assert_eq!(shown.iter().map(|l| l["account"].as_str().unwrap()).collect::<Vec<_>>(), [email, email]);
+        }
         let _ = std::fs::remove_dir_all(folder);
     }
 

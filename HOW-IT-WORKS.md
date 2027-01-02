@@ -22,7 +22,7 @@
 
 ## Limits over time
 
-Limits are read about every 5 minutes while Gaugewell runs. It keeps the highest reading of an hour where something changed, for 400 days. The chart shows the highest share used on each day. A reading that failed adds nothing, and a day without any stays empty: the app cannot know what was used while it was closed.
+Limits are read about every 5 minutes while Gaugewell runs. It keeps the highest reading of an hour where something changed, for 400 days. The chart shows the highest share used on each day. A reading that failed adds nothing, and a day without any stays empty: the app cannot know what was used while it was closed. Organizations under one email, and Codex plans, have a history each.
 
 The Claude app on macOS notes its own limits now and then. Those notes are added to the history, so there are fewer of them for the time before the installation.
 
