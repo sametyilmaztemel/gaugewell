@@ -201,15 +201,20 @@ function accountRow(account, tokens, models, largest) {
 
 /** The limits that have been read over time, each with the name of its account. */
 function pastLimits() {
-  const owner = (l) => (l.kind === "claude" ? title(l.account) : ((name) => l.account.startsWith(name) ? l.account : `${name} · ${l.account}`)(KINDS.find(([k]) => k === l.kind)[1])) + (l.organization ? ` · ${l.organization}` : "");
-  return state.limitDays.map((l) => ({ ...l, owner: owner(l) }));
+  const owner = (l) => (l.kind === "claude" ? title(l.account) : ((name) => l.account.startsWith(name) ? l.account : `${name} · ${l.account}`)(KINDS.find(([k]) => k === l.kind)[1]));
+  const parts = (l) => new Set(state.limitDays.filter((o) => o.kind === l.kind && o.account === l.account).map((o) => o.part)).size;
+  return state.limitDays.map((l) => ({ ...l, owner: owner(l) + (parts(l) > 1 ? ` · ${l.partName ?? "other organization"}` : "") }));
 }
+
+function parsed(id) { try { return [...JSON.parse(id)]; } catch { return []; } }
 
 /** Tokens or one limit per day. Pointing at a day shows its details. */
 function chart(shown) {
   const count = settings().chartDays, today = date(state.today), past = pastLimits(), hasTokens = shown.length || state.server?.days.length;
   const days = Array.from({ length: count }, (_, i) => iso(new Date(today.getFullYear(), today.getMonth(), today.getDate() - count + 1 + i, 12)));
-  const limit = past.find((l) => l.id === settings().chartLimit) ?? (hasTokens ? null : past[0]);
+  const same = (l, [kind, account, , title]) => l.kind === kind && l.account === account && l.title === title, chosen = settings().chartLimit;
+  // The organization may have become known, or changed, since the choice.
+  const limit = past.find((l) => l.id === chosen) ?? (chosen ? past.find((l) => same(l, parsed(chosen))) : null) ?? (hasTokens ? null : past[0]);
   const { top, scale, label, bars: parts, details, side } = limit ? limitDays(limit, past) : tokenDays(shown, days);
   const width = 344, right = 36, plot = width - right, height = 84, step = plot / count, gap = count > 45 ? 1 : Math.min(step * 0.28, 8), every = Math.ceil(count / 5);
   const bars = h("g"), popup = h("div", { class: "popup", hidden: true });

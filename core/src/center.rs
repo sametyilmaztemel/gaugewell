@@ -28,6 +28,9 @@ pub struct Account {
     pub kind: Kind,
     pub name: String,
     pub organization: Option<String>,
+    /// Claude's organization id. Unlike the name it never changes.
+    #[serde(default)]
+    pub organization_id: Option<String>,
     /// Claude's account id, which links use that carries no email.
     pub account_id: Option<String>,
     pub limits: Option<Limits>,
@@ -145,7 +148,7 @@ impl Center {
             && (kind != Kind::Codex || (a.name.contains('@') && a.limits.as_ref().and_then(|l| l.plan.clone()) == identity.plan)));
         if let Some(known) = same { self.log_out(&known); self.forget(&known); }
         let mut account = Account {
-            id: id.into(), kind, name: identity.name, organization: identity.organization, account_id: identity.account_id,
+            id: id.into(), kind, name: identity.name, organization: identity.organization, organization_id: identity.organization_id, account_id: identity.account_id,
             limits: None, problem: None, needs_login: false, existing: false, failures: 0, next_read: 0.0,
         };
         self.read(&mut account, &session, Utc::now());
@@ -197,7 +200,7 @@ impl Center {
         self.vault.save(&id, text)?;
         let free = std::iter::once(kind.title().to_owned()).chain((2..).map(|n| format!("{} {n}", kind.title()))).find(|n| known.iter().all(|a| a.name != *n));
         let account = Account {
-            name: old.map(|a| a.name.clone()).or(free).unwrap_or_default(), id, kind, organization: None, account_id: None,
+            name: old.map(|a| a.name.clone()).or(free).unwrap_or_default(), id, kind, organization: None, organization_id: None, account_id: None,
             limits: Some(limits), problem: None, needs_login: false, existing: false, failures: 0, next_read: seconds(at) + INTERVAL,
         };
         self.store(account.clone());
@@ -279,7 +282,7 @@ impl Center {
                 Ok(identity) => {
                     if known.as_ref().is_some_and(|a| a.name == identity.name && a.organization == identity.organization && !a.needs_login) { continue; }
                     self.store(Account {
-                        id: id.into(), kind, name: identity.name, organization: identity.organization, account_id: identity.account_id,
+                        id: id.into(), kind, name: identity.name, organization: identity.organization, organization_id: identity.organization_id, account_id: identity.account_id,
                         limits: None, problem: None, needs_login: false, existing: true, failures: 0, next_read: 0.0,
                     });
                 }
@@ -291,6 +294,8 @@ impl Center {
     }
 
     fn read(&self, account: &mut Account, session: &Session, at: DateTime<Utc>) {
+        // Accounts from before the id was kept learn it here.
+        if account.kind == Kind::Claude { account.organization_id = claude::organization_id(session).or(account.organization_id.take()); }
         let answer = if account.kind == Kind::Codex { codex::limits(session, at) } else { claude::limits(session, at) };
         settle(account, answer, at);
     }

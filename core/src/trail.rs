@@ -28,8 +28,9 @@ impl Sample {
 pub struct Owner {
     pub kind: Kind,
     pub account: String,
-    /// One email may belong to several organizations, each with limits of its own. Not every source names it.
-    pub organization: Option<String>,
+    /// Tells apart what shares an email or a name but not its limits: the organization of a Claude account, the workspace or plan
+    /// of a Codex one, the key of the others. Not every source of Claude's limits knows it.
+    pub part: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -40,7 +41,7 @@ struct Trail {
     /// The server that reported it last, if one did.
     #[serde(default)]
     host: Option<String>,
-    /// In order of time, at most one per hour.
+    /// In order of time, at most one per hour and day.
     samples: Vec<Sample>,
 }
 
@@ -77,12 +78,13 @@ impl Trails {
                 None => { self.trails.push(Trail { owner: owner.clone(), title: window.title.clone(), host: None, samples: vec![] }); self.trails.last_mut().unwrap() }
             };
             if host.is_some() && trail.host.as_deref() != host { trail.host = host.map(Into::into); is_new = true; }
-            let next = trail.samples.partition_point(|s| s.hour() < sample.hour());
-            if let Some(same) = trail.samples.get_mut(next).filter(|s| s.hour() == sample.hour() && day(s) == day(&sample)) {
+            // Where midnight is not on a full hour, the hour belongs to two days.
+            if let Some(same) = trail.samples.iter_mut().rev().find(|s| s.hour() == sample.hour() && day(s) == day(&sample)) {
                 // The highest of the hour stays.
                 if sample.1 > same.1 { *same = sample; is_new = true; }
                 continue;
             }
+            let next = trail.samples.partition_point(|s| s.0 < at);
             // Every day keeps its first reading: a day without any was not read.
             if next > 0 && sample.repeats(&trail.samples[next - 1]) && day(&trail.samples[next - 1]) == day(&sample) { continue; }
             trail.samples.insert(next, sample);
@@ -96,22 +98,23 @@ impl Trails {
     /// The highest share used per day, for each limit that `shows` lets through. Days without a reading are missing.
     pub fn view<Tz: TimeZone>(&self, now: &DateTime<Tz>, shows: impl Fn(&Owner, Option<&str>) -> bool) -> Vec<Value> {
         let first = first_day(now.date_naive(), CHART_DAYS);
-        let mut organizations: BTreeMap<(&str, &str), BTreeSet<&str>> = BTreeMap::new();
-        for t in &self.trails { organizations.entry((t.owner.kind.title(), &t.owner.account)).or_default().extend(t.owner.organization.as_deref()); }
-        struct Shown<'a> { id: String, owner: &'a Owner, organization: Option<&'a str>, title: &'a str, days: BTreeMap<NaiveDate, Sample> }
+        let mut parts: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for owner in self.trails.iter().map(|t| &t.owner).filter(|o| o.kind == Kind::Claude) { parts.entry(&owner.account).or_default().extend(owner.part.as_deref()); }
+        struct Shown<'a> { id: String, owner: &'a Owner, part: Option<&'a str>, title: &'a str, days: BTreeMap<NaiveDate, Sample> }
         let mut shown: Vec<Shown> = vec![];
         for trail in self.trails.iter().filter(|t| shows(&t.owner, t.host.as_deref())) {
-            // The organization matters only where there are several.
-            let organization = trail.owner.organization.as_deref().filter(|_| organizations[&(trail.owner.kind.title(), trail.owner.account.as_str())].len() > 1);
-            let id = json!([trail.owner.kind, trail.owner.account, organization, trail.title]).to_string();
-            let index = shown.iter().position(|s| s.id == id).unwrap_or_else(|| { shown.push(Shown { id, owner: &trail.owner, organization, title: &trail.title, days: BTreeMap::new() }); shown.len() - 1 });
+            // A source that names no organization means the only one there is.
+            let only = parts.get(trail.owner.account.as_str()).filter(|p| trail.owner.kind == Kind::Claude && p.len() == 1).and_then(|p| p.first().copied());
+            let part = trail.owner.part.as_deref().or(only);
+            let id = json!([trail.owner.kind, trail.owner.account, part, trail.title]).to_string();
+            let index = shown.iter().position(|s| s.id == id).unwrap_or_else(|| { shown.push(Shown { id, owner: &trail.owner, part, title: &trail.title, days: BTreeMap::new() }); shown.len() - 1 });
             for sample in &trail.samples {
                 let Some(day) = day(sample.0, &now.timezone()).filter(|d| *d >= first) else { continue };
                 shown[index].days.entry(day).and_modify(|best| if sample.1 > best.1 { *best = *sample; }).or_insert(*sample);
             }
         }
         shown.into_iter().filter(|s| !s.days.is_empty()).map(|s| json!({
-            "id": s.id, "kind": s.owner.kind, "account": s.owner.account, "organization": s.organization, "title": s.title,
+            "id": s.id, "kind": s.owner.kind, "account": s.owner.account, "part": s.part, "title": s.title,
             "days": s.days.iter().map(|(day, sample)| (day.to_string(), json!({"used": sample.1, "at": sample.0}))).collect::<serde_json::Map<_, _>>(),
         })).collect()
     }
@@ -125,7 +128,7 @@ mod tests {
     use crate::clients::Window;
     use chrono::FixedOffset;
 
-    fn owner(organization: Option<&str>) -> Owner { Owner { kind: Kind::Claude, account: "a@b.c".into(), organization: organization.map(Into::into) } }
+    fn owner(part: Option<&str>) -> Owner { Owner { kind: Kind::Claude, account: "a@b.c".into(), part: part.map(Into::into) } }
     fn read(at: &str, used: f64, resets_at: Option<f64>) -> Limits {
         Limits { windows: vec![Window { title: "Week".into(), used, resets_at, duration: None }], read_at: time(at).timestamp() as f64, ..Limits::default() }
     }
@@ -157,10 +160,26 @@ mod tests {
         trails.add(&owner(None), Some("box"), &read("2027-01-01T10:00", 70.0, None), &now);
         trails.add(&owner(Some("One")), None, &read("2027-01-01T12:00", 80.0, None), &now);
         let view = trails.view(&now, all);
-        assert_eq!((view.len(), &view[0]["organization"], &view[0]["days"]["2027-01-01"]["used"]), (1, &Value::Null, &json!(80.0)));
+        assert_eq!((view.len(), &view[0]["part"], &view[0]["days"]["2027-01-01"]["used"]), (1, &json!("One"), &json!(80.0)));
         assert!(trails.view(&now, |_, host| host == Some("box"))[0]["days"]["2027-01-01"]["used"] == 70.0);
         trails.add(&owner(Some("Two")), None, &read("2027-01-01T12:00", 10.0, None), &now);
         assert_eq!(trails.view(&now, all).len(), 3);
+        // Plans and keys are never mixed.
+        for part in [None, Some("Plus")] { trails.add(&Owner { kind: Kind::Codex, ..owner(part) }, None, &read("2027-01-01T12:00", 10.0, None), &now); }
+        assert_eq!(trails.view(&now, all).len(), 5);
+    }
+
+    #[test]
+    fn midnight_inside_an_hour_adds_nothing_twice() {
+        let time = |at: &str| DateTime::parse_from_rfc3339(&format!("{at}:00+05:30")).unwrap();
+        let (mut trails, now) = (Trails::default(), time("2027-01-05T12:00"));
+        let mut add_all = || ["2027-01-01T20:00", "2027-01-01T23:50", "2027-01-02T00:10", "2027-01-02T00:20"].iter().zip([30.0, 40.0, 41.0, 35.0]).fold(false, |is_new, (at, used)| {
+            trails.add(&owner(None), None, &Limits { read_at: time(at).timestamp() as f64, ..read("2027-01-01T00:00", used, None) }, &now) | is_new
+        });
+        assert!(add_all() && !add_all() && !add_all());
+        assert!(trails.trails[0].samples.len() == 3 && trails.trails[0].samples.is_sorted_by(|a, b| a.0 < b.0));
+        let view = trails.view(&now, all);
+        assert_eq!((&view[0]["days"]["2027-01-01"]["used"], &view[0]["days"]["2027-01-02"]["used"]), (&json!(40.0), &json!(41.0)));
     }
 
     #[test]

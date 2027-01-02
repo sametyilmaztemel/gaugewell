@@ -7,8 +7,11 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
+/// Limits with the id of their organization.
+type Noted = Vec<(Option<String>, Limits)>;
+
 #[derive(Default)]
-struct Seen { profiles: Vec<Profile>, limits: HashMap<u32, Limits>, history: Vec<(String, Vec<Limits>)>, installed: Option<String>, pending: Option<String>, stage: Option<String>, notice: Option<String>, checking: bool }
+struct Seen { profiles: Vec<Profile>, limits: HashMap<u32, Limits>, history: Vec<(String, Noted)>, installed: Option<String>, pending: Option<String>, stage: Option<String>, notice: Option<String>, checking: bool }
 
 pub struct Desktop { support: PathBuf, home: PathBuf, seen: Mutex<Seen>, busy: AtomicBool }
 
@@ -88,7 +91,7 @@ impl Desktop {
     pub fn accounts(&self) -> Vec<(u32, String)> { self.seen.lock().unwrap().profiles.iter().filter_map(|p| Some((p.id, p.account_id.clone()?))).collect() }
 
     /// All limits that Claude Desktop noted, by account id.
-    pub fn history(&self) -> Vec<(String, Vec<Limits>)> { self.seen.lock().unwrap().history.clone() }
+    pub fn history(&self) -> Vec<(String, Noted)> { self.seen.lock().unwrap().history.clone() }
 
     pub fn view(&self, emails: Option<&HashMap<String, String>>) -> Option<Value> {
         let seen = self.seen.lock().unwrap();

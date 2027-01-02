@@ -2,7 +2,7 @@ use crate::desktop::Desktop;
 use crate::updates::Updates;
 use crate::vault::SystemVault;
 use chrono::{Local, Utc};
-use gaugewell_core::{center::Center, clients::{Kind, Limits}, engine::{Engine, Reading}, pace, paths::Paths, server::{self, Archive, Credit, History, Status}, trail::{Owner, Trails}, transcript, Tokens};
+use gaugewell_core::{center::{Account, Center}, clients::{Kind, Limits}, engine::{Engine, Reading}, pace, paths::Paths, server::{self, Archive, Credit, History, Status}, trail::{Owner, Trails}, transcript, Tokens};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -274,13 +274,13 @@ impl App {
         // What Claude Desktop noted reaches back before this app.
         for (id, history) in self.desktop.history() {
             let Some(email) = settings.known_emails.get(&id) else { continue };
-            read.extend(history.into_iter().map(|limits| (Owner { kind: Kind::Claude, account: email.clone(), organization: None }, None, limits)));
+            read.extend(history.into_iter().map(|(part, limits)| (Owner { kind: Kind::Claude, account: email.clone(), part }, None, limits)));
         }
-        read.extend(self.center.list().into_iter().filter_map(|a| Some((Owner { kind: a.kind, account: a.name, organization: a.organization }, None, a.limits?))));
+        read.extend(self.center.list().into_iter().filter_map(|a| Some((owner(&a), None, a.limits?))));
         let server = self.server.lock().unwrap();
         if let Some(status) = &server.status {
             let host = self.settings().server_host;
-            read.extend(status.all_limits().into_iter().map(|(account, limits)| (Owner { kind: Kind::Claude, account, organization: None }, Some(host.clone()), limits)));
+            read.extend(status.all_limits().into_iter().map(|(account, limits)| (Owner { kind: Kind::Claude, account, part: None }, Some(host.clone()), limits)));
         }
         drop(server);
         let mut past = self.past.lock().unwrap();
@@ -292,15 +292,18 @@ impl App {
         }
     }
 
-    /// The limits of the accounts that the panel shows.
+    /// The limits of the accounts that the panel shows. Those of a server stay after an account has left it, like its tokens do.
     fn limit_days(&self, settings: &Settings) -> Vec<Value> {
-        let linked: Vec<(Kind, String)> = self.center.list().into_iter().map(|a| (a.kind, a.name)).collect();
+        let linked: Vec<(Owner, Option<String>)> = self.center.list().into_iter().map(|a| (owner(&a), a.organization.clone().or(a.limits.and_then(|l| l.plan)))).collect();
         let profiles: Vec<String> = self.desktop.accounts().into_iter().filter_map(|(_, id)| settings.known_emails.get(&id).cloned()).collect();
-        self.past.lock().unwrap().trails.view(&Local::now(), |owner, host| {
+        let mut shown = self.past.lock().unwrap().trails.view(&Local::now(), |owner, host| {
             if host.is_some_and(|h| h == settings.server_host) { return true; }
-            let is_here = linked.iter().any(|(kind, name)| *kind == owner.kind && *name == owner.account) || owner.kind == Kind::Claude && profiles.contains(&owner.account);
+            let is_here = linked.iter().any(|(l, _)| l == owner || l.kind == Kind::Claude && l.kind == owner.kind && l.account == owner.account && (l.part.is_none() || owner.part.is_none())) || owner.kind == Kind::Claude && profiles.contains(&owner.account);
             is_here && !(owner.kind == Kind::Claude && settings.hidden.contains(&owner.account))
-        })
+        });
+        // What the part is called, for accounts that have several.
+        for limit in &mut shown { limit["partName"] = json!(linked.iter().find(|(l, _)| json!(l.kind) == limit["kind"] && json!(l.account) == limit["account"] && json!(l.part) == limit["part"]).and_then(|(_, name)| name.clone())); }
+        shown
     }
 
     // Server
@@ -436,6 +439,16 @@ impl App {
             "settings": settings, "scanning": self.scanning.load(Ordering::SeqCst), "scannedAt": *self.scanned_at.lock().unwrap(), "problems": problems,
         })
     }
+}
+
+/// Whose limits an account's are. Keys have only a name that the next one may get too, and one email can have several Codex plans.
+fn owner(account: &Account) -> Owner {
+    let part = match account.kind {
+        Kind::Claude => account.organization_id.clone(),
+        Kind::Codex => account.organization.clone().or_else(|| account.limits.as_ref()?.plan.clone()),
+        _ => Some(account.id.clone()),
+    };
+    Owner { kind: account.kind, account: account.name.clone(), part }
 }
 
 /// What a scan says about accounts: emails that are now certain, and profiles that have changed their account.

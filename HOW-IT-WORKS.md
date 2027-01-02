@@ -56,7 +56,7 @@ Its files are in `%LOCALAPPDATA%\app.gaugewell.desktop` on Windows, `~/Library/A
 |---|---|
 | `history.bin` | Token counts, times, models, session ids, account ids and emails, file paths |
 | `accounts.json` | Added accounts, with plan and last limits |
-| `limits.json` | Limits over time: account, organization, limit, share used, time and reset |
+| `limits.json` | Limits over time: account, organization or plan, limit, share used, time and reset |
 | `settings.json` | Your choices, names, and emails by account id |
 | `servers.json` | Tokens per day, model and worker, and the API cost per day |
 | `sign-ins/` | The folders of the official tools |
