@@ -20,6 +20,12 @@
 
 **Not counted:** chats on claude.ai, Claude Code inside WSL, Codex and OpenCode tokens, and accounts that you switched off in the settings.
 
+## Limits over time
+
+Limits are read about every 5 minutes while Gaugewell runs. It keeps the highest reading of an hour where something changed, for 400 days. The chart shows the highest share used on each day. A reading that failed adds nothing, and a day without any stays empty: the app cannot know what was used while it was closed.
+
+The Claude app on macOS notes its own limits now and then. Those notes are added to the history, so there are fewer of them for the time before the installation.
+
 ## Accounts
 
 If Claude Code or Codex is already signed in on the computer, its limits appear by themselves. "Add account" opens the official sign-in page for more of them. Each gets a folder of its own, in which the official tool keeps its credential, so don't share that folder. On macOS Gaugewell runs only copies of the tools that carry their vendor's signature. Windows and Linux have no such check yet.
@@ -50,6 +56,7 @@ Its files are in `%LOCALAPPDATA%\app.gaugewell.desktop` on Windows, `~/Library/A
 |---|---|
 | `history.bin` | Token counts, times, models, session ids, account ids and emails, file paths |
 | `accounts.json` | Added accounts, with plan and last limits |
+| `limits.json` | Limits over time: account, organization, limit, share used, time and reset |
 | `settings.json` | Your choices, names, and emails by account id |
 | `servers.json` | Tokens per day, model and worker, and the API cost per day |
 | `sign-ins/` | The folders of the official tools |

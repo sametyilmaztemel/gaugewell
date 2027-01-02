@@ -2,7 +2,7 @@ use crate::desktop::Desktop;
 use crate::updates::Updates;
 use crate::vault::SystemVault;
 use chrono::{Local, Utc};
-use gaugewell_core::{center::Center, clients::Kind, engine::{Engine, Reading}, pace, paths::Paths, server::{self, Archive, Credit, History, Status}, transcript, Tokens};
+use gaugewell_core::{center::Center, clients::{Kind, Limits}, engine::{Engine, Reading}, pace, paths::Paths, server::{self, Archive, Credit, History, Status}, trail::{Owner, Trails}, transcript, Tokens};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -21,6 +21,8 @@ const SERVER_INTERVAL: Duration = Duration::from_secs(300);
 pub struct Settings {
     pub period: String,
     pub chart_days: u32,
+    /// The limit in the chart. Empty shows tokens.
+    pub chart_limit: String,
     pub shows_chart: bool,
     pub shows_providers: bool,
     pub shows_profiles: bool,
@@ -56,7 +58,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            period: "today".into(), chart_days: 14, shows_chart: true, shows_providers: true, shows_profiles: true, sorts_by_use: false, menu_bar: "today".into(), names: BTreeMap::new(), hidden: vec![],
+            period: "today".into(), chart_days: 14, chart_limit: String::new(), shows_chart: true, shows_providers: true, shows_profiles: true, sorts_by_use: false, menu_bar: "today".into(), names: BTreeMap::new(), hidden: vec![],
             knows_tray: false, looks_for_updates: true, installs_updates: false, announced_version: String::new(), quiet_update: String::new(), last_version: String::new(), server_host: String::new(), credits: BTreeMap::new(), syncs_ssh: false,
             known_emails: HashMap::new(), typed_emails: HashMap::new(), profile_accounts: BTreeMap::new(),
         }
@@ -65,6 +67,10 @@ impl Default for Settings {
 
 #[derive(Default)]
 struct Server { status: Option<Status>, problem: Option<String>, read_at: Option<Instant>, archive: Archive, archive_problem: Option<String>, can_save: bool }
+
+/// Limits over time, and why they could not be read or saved.
+#[derive(Default)]
+struct Past { trails: Trails, problem: Option<String>, can_save: bool }
 
 pub struct App {
     pub center: Center,
@@ -77,6 +83,8 @@ pub struct App {
     settings_file: PathBuf,
     server: Mutex<Server>,
     server_file: PathBuf,
+    past: Mutex<Past>,
+    past_file: PathBuf,
     scanning: AtomicBool,
     /// Something changed that a scan already under way does not know.
     scans_again: AtomicBool,
@@ -106,9 +114,14 @@ impl App {
             Ok(archive) => server.archive = archive,
             Err(error) => { server.can_save = false; server.archive_problem = Some(format!("The server history could not be read and was left as it is: {error}")); }
         }
+        let past_file = paths.data.join("limits.json");
+        let past = match Trails::load(&past_file) {
+            Ok(trails) => Past { trails, problem: None, can_save: true },
+            Err(error) => Past { problem: Some(format!("The history of limits could not be read and was left as it is: {error}")), ..Past::default() },
+        };
         App {
             center: Center::new(paths.clone(), Box::new(SystemVault)), desktop: Desktop::new(&paths), engine: Mutex::new(Engine::new(paths)), reading: Mutex::new(None),
-            settings: Mutex::new(settings), settings_problem, settings_file, server: Mutex::new(server), server_file,
+            settings: Mutex::new(settings), settings_problem, settings_file, server: Mutex::new(server), server_file, past: Mutex::new(past), past_file,
             scanning: AtomicBool::new(false), scans_again: AtomicBool::new(false), reading_limits: AtomicBool::new(false), reading_server: AtomicBool::new(false), scanned_at: Mutex::new(0.0),
         }
     }
@@ -134,7 +147,7 @@ impl App {
         let mut all = json!(self.settings());
         for (key, value) in part {
             // The rest is the app's own business.
-            if !["period", "chartDays", "showsChart", "showsProviders", "showsProfiles", "sortsByUse", "menuBar", "names", "hidden", "knowsTray", "looksForUpdates", "installsUpdates", "lastVersion", "syncsSsh"].contains(&key.as_str()) { continue; }
+            if !["period", "chartDays", "chartLimit", "showsChart", "showsProviders", "showsProfiles", "sortsByUse", "menuBar", "names", "hidden", "knowsTray", "looksForUpdates", "installsUpdates", "lastVersion", "syncsSsh"].contains(&key.as_str()) { continue; }
             all[key] = value;
         }
         let new: Settings = serde_json::from_value(all).map_err(|e| e.to_string())?;
@@ -215,13 +228,14 @@ impl App {
             let state = handle.state::<App>();
             let Some(busy) = Busy::take(&state.reading_limits) else { return };
             state.center.refresh(force, Utc::now());
+            state.keep_limits();
             drop(busy);
             state.changed(&handle);
         });
         let handle = app.clone();
         std::thread::spawn(move || {
             let state = handle.state::<App>();
-            if state.read_server(force) { state.changed(&handle); }
+            if state.read_server(force) { state.keep_limits(); state.changed(&handle); }
         });
         App::scan(app);
     }
@@ -245,11 +259,48 @@ impl App {
             let accounts = state.desktop.accounts();
             let _ = state.change_settings(|s| learn(s, &reading, &settings.typed_emails, &accounts));
             *state.reading.lock().unwrap() = Some(reading);
+            state.keep_limits();
             *state.scanned_at.lock().unwrap() = now();
             drop(busy);
             state.changed(&handle);
             if state.scans_again.load(Ordering::SeqCst) { App::scan(&handle); }
         });
+    }
+
+    /// Adds what was read to the limits over time. Doing it twice changes nothing.
+    fn keep_limits(&self) {
+        let settings = self.settings();
+        let mut read: Vec<(Owner, Option<String>, Limits)> = vec![];
+        // What Claude Desktop noted reaches back before this app.
+        for (id, history) in self.desktop.history() {
+            let Some(email) = settings.known_emails.get(&id) else { continue };
+            read.extend(history.into_iter().map(|limits| (Owner { kind: Kind::Claude, account: email.clone(), organization: None }, None, limits)));
+        }
+        read.extend(self.center.list().into_iter().filter_map(|a| Some((Owner { kind: a.kind, account: a.name, organization: a.organization }, None, a.limits?))));
+        let server = self.server.lock().unwrap();
+        if let Some(status) = &server.status {
+            let host = self.settings().server_host;
+            read.extend(status.all_limits().into_iter().map(|(account, limits)| (Owner { kind: Kind::Claude, account, organization: None }, Some(host.clone()), limits)));
+        }
+        drop(server);
+        let mut past = self.past.lock().unwrap();
+        let now = Local::now();
+        let is_new = read.iter().fold(false, |is_new, (owner, host, limits)| past.trails.add(owner, host.as_deref(), limits, &now) | is_new);
+        // One that failed is tried again with the next reading.
+        if past.can_save && (is_new || past.problem.is_some()) {
+            past.problem = past.trails.save(&self.past_file).err().map(|e| format!("The history of limits could not be saved: {e}"));
+        }
+    }
+
+    /// The limits of the accounts that the panel shows.
+    fn limit_days(&self, settings: &Settings) -> Vec<Value> {
+        let linked: Vec<(Kind, String)> = self.center.list().into_iter().map(|a| (a.kind, a.name)).collect();
+        let profiles: Vec<String> = self.desktop.accounts().into_iter().filter_map(|(_, id)| settings.known_emails.get(&id).cloned()).collect();
+        self.past.lock().unwrap().trails.view(&Local::now(), |owner, host| {
+            if host.is_some_and(|h| h == settings.server_host) { return true; }
+            let is_here = linked.iter().any(|(kind, name)| *kind == owner.kind && *name == owner.account) || owner.kind == Kind::Claude && profiles.contains(&owner.account);
+            is_here && !(owner.kind == Kind::Claude && settings.hidden.contains(&owner.account))
+        })
     }
 
     // Server
@@ -289,8 +340,9 @@ impl App {
         let host = text.trim();
         if !host.is_empty() && !server::is_valid_host(host) { return Err(format!("This is not an SSH host name: {host}")); }
         if self.settings().server_host == host { return Ok(()); }
-        self.change_settings(|s| s.server_host = host.into())?;
+        // Held over both, so that no answer of the old host is taken for one of the new.
         let mut server = self.server.lock().unwrap();
+        self.change_settings(|s| s.server_host = host.into())?;
         (server.status, server.problem, server.read_at) = (None, None, None);
         Ok(())
     }
@@ -373,13 +425,13 @@ impl App {
         let reading = self.reading.lock().unwrap();
         let server = self.server.lock().unwrap();
         let history = server.archive.hosts.get(&settings.server_host).cloned().unwrap_or_default();
-        let problems: Vec<String> = [reading.as_ref().and_then(|r| r.problem.clone()), self.center.problem(), self.settings_problem.as_ref().map(|p| format!("The settings could not be read: {p}")), server.archive_problem.clone()].into_iter().flatten().collect();
+        let problems: Vec<String> = [reading.as_ref().and_then(|r| r.problem.clone()), self.center.problem(), self.settings_problem.as_ref().map(|p| format!("The settings could not be read: {p}")), server.archive_problem.clone(), self.past.lock().unwrap().problem.clone()].into_iter().flatten().collect();
         let host = (!settings.server_host.is_empty()).then(|| json!({
             "host": settings.server_host, "status": server.status.as_ref().map(|s| s.view(now)), "problem": server.problem, "periods": history.view(today, server.status.as_ref()), "days": history.chart(today), "hasApi": history.has_api(),
             "credit": settings.credits.get(&settings.server_host).map(|c| json!({"amount": c.amount, "left": c.left(&history), "enteredAt": c.entered_at})),
         }));
         json!({
-            "version": env!("CARGO_PKG_VERSION"), "system": std::env::consts::OS, "now": now, "today": today, "summary": reading.as_ref().map(|r| &r.summary), "linked": linked, "server": host,
+            "version": env!("CARGO_PKG_VERSION"), "system": std::env::consts::OS, "now": now, "today": today, "summary": reading.as_ref().map(|r| &r.summary), "linked": linked, "limitDays": self.limit_days(&settings), "server": host,
             "desktop": self.desktop.view(reading.as_ref().map(|r| &r.emails)),
             "settings": settings, "scanning": self.scanning.load(Ordering::SeqCst), "scannedAt": *self.scanned_at.lock().unwrap(), "problems": problems,
         })
@@ -510,6 +562,25 @@ mod tests {
         assert_eq!(app.settings().typed_emails["11111111-1111-4111-8111-111111111111"], "newer@example.com");
         assert!(app.set_server("-oProxyCommand=x").is_err() && app.set_server(" build-box ").is_ok() && app.settings().server_host == "build-box");
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn noted_limits_are_kept_for_the_accounts_that_are_shown() {
+        let (app, folder) = app("limits");
+        let now = now();
+        let status = json!({"version": 1, "generatedAt": now, "workers": 1, "workerLimit": 1, "paused": false, "accounts": [{"slot": 1, "email": "W@b.c", "needsLogin": false, "limitsRead": true, "loginEnds": null, "running": 0, "usage": {},
+            "windows": [{"title": "Week", "used": 60, "resetsAt": null, "seconds": 604800}]}]});
+        app.change_settings(|s| s.server_host = "box".into()).unwrap();
+        app.server.lock().unwrap().status = Some(Status::parse(&status.to_string()).unwrap());
+        app.keep_limits();
+        let shown = app.limit_days(&app.settings());
+        assert_eq!((shown.len(), shown[0]["account"].as_str(), shown[0]["title"].as_str()), (1, Some("w@b.c"), Some("Week")));
+        // Kept across a start, and left out once the server is.
+        let again = App::new(Paths::under(&folder));
+        assert_eq!(again.limit_days(&again.settings()).len(), 1);
+        again.change_settings(|s| s.server_host.clear()).unwrap();
+        assert!(again.limit_days(&again.settings()).is_empty());
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]

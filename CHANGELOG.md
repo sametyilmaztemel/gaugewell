@@ -1,5 +1,8 @@
 # Changes
 
+## 1.4.0
+- The chart can show a limit over time: pick one above it to see the highest share used on each day, in red where it was used up. The history starts with this version. On macOS, readings that the Claude app has noted are added.
+
 ## 1.3.0
 - A notification and a dot on the icon say once that a newer version is out. A click on the notification opens the panel, on Windows while it is on the screen.
 - Settings has a new switch, off at first: "Install them by itself while this panel is closed". Gaugewell then updates in the background and tells you afterwards. Where an update needs a password, as with the Linux `.deb`, it always asks.

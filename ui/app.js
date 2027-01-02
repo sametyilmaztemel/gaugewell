@@ -199,29 +199,33 @@ function accountRow(account, tokens, models, largest) {
       account === UNKNOWN ? h("div", { class: "small faint" }, "Sessions whose records do not name an account.") : h("button", { class: "link small", onclick: rename }, "Rename…")) : null);
 }
 
+/** The limits that have been read over time, each with the name of its account. */
+function pastLimits() {
+  const owner = (l) => (l.kind === "claude" ? title(l.account) : ((name) => l.account.startsWith(name) ? l.account : `${name} · ${l.account}`)(KINDS.find(([k]) => k === l.kind)[1])) + (l.organization ? ` · ${l.organization}` : "");
+  return state.limitDays.map((l) => ({ ...l, owner: owner(l) }));
+}
+
+/** Tokens or one limit per day. Pointing at a day shows its details. */
 function chart(shown) {
-  const count = settings().chartDays, today = date(state.today);
+  const count = settings().chartDays, today = date(state.today), past = pastLimits(), hasTokens = shown.length || state.server?.days.length;
   const days = Array.from({ length: count }, (_, i) => iso(new Date(today.getFullYear(), today.getMonth(), today.getDate() - count + 1 + i, 12)));
-  const byDay = new Map(days.map((d) => [d, []]));
-  const order = [...shown, WORKERS, API];
-  for (const item of [...(state.summary?.days ?? []), ...(state.server?.days ?? [])]) if (order.includes(item.account)) byDay.get(item.day)?.push(item);
-  const total = (list) => list.reduce((a, item) => a + sum(item.tokens), 0);
-  const largest = Math.max(...days.map((d) => total(byDay.get(d))), 1);
-  const power = 10 ** Math.floor(Math.log10(largest)), top = [1, 2, 5, 10].map((m) => m * power).find((v) => v >= largest);
+  const limit = past.find((l) => l.id === settings().chartLimit) ?? (hasTokens ? null : past[0]);
+  const { top, scale, label, bars: parts, details, side } = limit ? limitDays(limit, past) : tokenDays(shown, days);
   const width = 344, right = 36, plot = width - right, height = 84, step = plot / count, gap = count > 45 ? 1 : Math.min(step * 0.28, 8), every = Math.ceil(count / 5);
   const bars = h("g"), popup = h("div", { class: "popup", hidden: true });
-  const svg = h("svg", { viewBox: `0 0 ${width} 108`, role: "img", "aria-label": `Tokens per day, last ${count} days` });
+  const svg = h("svg", { viewBox: `0 0 ${width} 108`, role: "img", "aria-label": `${label}, last ${count} days` });
   for (const part of [0, 0.5, 1]) {
     const y = height * (1 - part) + 6;
-    svg.append(h("line", { x1: 0, x2: plot, y1: y, y2: y }), h("text", { x: width, y: y + 3, "text-anchor": "end" }, short(top * part)));
+    svg.append(h("line", { x1: 0, x2: plot, y1: y, y2: y }), h("text", { x: width, y: y + 3, "text-anchor": "end" }, scale(top * part)));
   }
   days.forEach((day, index) => {
     const column = h("g", { "data-day": day });
     let y = height + 6;
-    for (const item of [...byDay.get(day)].sort((a, b) => order.indexOf(a.account) - order.indexOf(b.account))) {
-      const size = height * sum(item.tokens) / top;
+    for (const [value, fill] of parts(day)) {
+      // A limit that was read and not used is a thin line, unlike a day without a reading.
+      const size = Math.max(height * value / top, limit ? 1.5 : 0);
       y -= size;
-      column.append(h("rect", { x: index * step + gap / 2, y, width: Math.max(step - gap, 0.8), height: size, fill: color(item.account) }));
+      column.append(h("rect", { x: index * step + gap / 2, y, width: Math.max(step - gap, 0.8), height: size, fill }));
     }
     bars.append(column);
     if (index % every === 0) svg.append(h("text", { x: index * step + gap / 2, y: 105 }, dayTitle(day, { day: "numeric", month: "short" })));
@@ -232,20 +236,56 @@ function chart(shown) {
     for (const column of bars.children) column.style.opacity = !day || column.dataset.day === day ? 1 : 0.35;
     popup.hidden = !day;
     if (!day) return;
-    const list = [...byDay.get(day)].sort((a, b) => sum(b.tokens) - sum(a.tokens)), all = list.reduce((a, item) => add(a, item.tokens), ZERO);
-    popup.replaceChildren(h("div", { class: "row" }, h("b", { class: "grow" }, dayTitle(day, { weekday: "short", day: "numeric", month: "short" })), h("b", { class: "number" }, short(sum(all)))),
-      ...(list.length ? [h("div", { class: "soft" }, `New ${short(fresh(all))} · From cache ${short(all.cacheRead)}`), h("hr"),
-        ...list.map((item) => h("div", { class: "row" }, h("span", { class: "dot", style: { background: color(item.account) } }), h("span", { class: "grow cut" }, title(item.account)), h("span", { class: "number" }, short(sum(item.tokens)))))]
-        : [h("div", { class: "soft" }, "No use")]));
+    const [number, rows] = details(day);
+    popup.replaceChildren(h("div", { class: "row" }, h("b", { class: "grow" }, dayTitle(day, { weekday: "short", day: "numeric", month: "short" })), h("b", { class: "number" }, number)), ...rows);
     popup.style.left = `${clamp((days.indexOf(day) + 0.5) * step - 122, 0, width - 244)}px`;
   };
   const wrap = h("div", { class: "chart",
     onpointermove: (e) => { const box = svg.getBoundingClientRect(), x = (e.clientX - box.left) * width / box.width; point(x >= 0 && x < plot && e.clientY >= box.top ? days[Math.floor(x / step)] : null); },
     onpointerleave: () => point(null) }, svg, popup);
-  if (view.day && byDay.has(view.day)) queueMicrotask(() => point(view.day));
-  return h("section", { class: "stack" }, h("div", { class: "head-line small soft" },
+  if (view.day && days.includes(view.day)) queueMicrotask(() => point(view.day));
+  const option = (l) => h("option", { value: l.id, selected: l === limit }, l.title);
+  return h("section", { class: "stack" }, h("div", { class: "row small soft" },
+    past.length ? h("select", { "aria-label": "Chart of", ...picking, onchange: (e) => { view.picking = 0; change({ chartLimit: e.target.value }); } }, hasTokens ? h("option", { value: "", selected: !limit }, "Tokens") : null,
+      [...new Set(past.map((l) => l.owner))].map((owner) => h("optgroup", { label: owner }, past.filter((l) => l.owner === owner).map(option)))) : null,
     h("select", { "aria-label": "Chart range", ...picking, onchange: (e) => { view.picking = 0; change({ chartDays: Number(e.target.value) }); } }, RANGES.map((r) => h("option", { value: r, selected: r === count }, `Last ${r} days`))),
-    h("span", { class: "number", title: "Total of the days in the chart" }, short(days.reduce((a, d) => a + total(byDay.get(d)), 0)))), wrap);
+    side), wrap);
+}
+
+function tokenDays(shown, days) {
+  const byDay = new Map(days.map((d) => [d, []])), order = [...shown, WORKERS, API];
+  for (const item of [...(state.summary?.days ?? []), ...(state.server?.days ?? [])]) if (order.includes(item.account)) byDay.get(item.day)?.push(item);
+  const total = (list) => list.reduce((a, item) => a + sum(item.tokens), 0);
+  const largest = Math.max(...days.map((d) => total(byDay.get(d))), 1), power = 10 ** Math.floor(Math.log10(largest));
+  return {
+    label: "Tokens per day", scale: short, top: [1, 2, 5, 10].map((m) => m * power).find((v) => v >= largest),
+    bars: (day) => [...byDay.get(day)].sort((a, b) => order.indexOf(a.account) - order.indexOf(b.account)).map((item) => [sum(item.tokens), color(item.account)]),
+    details: (day) => {
+      const list = [...byDay.get(day)].sort((a, b) => sum(b.tokens) - sum(a.tokens)), all = list.reduce((a, item) => add(a, item.tokens), ZERO);
+      return [short(sum(all)), list.length ? [h("div", { class: "soft" }, `New ${short(fresh(all))} · From cache ${short(all.cacheRead)}`), h("hr"),
+        ...list.map((item) => h("div", { class: "row" }, h("span", { class: "dot", style: { background: color(item.account) } }), h("span", { class: "grow cut" }, title(item.account)), h("span", { class: "number" }, short(sum(item.tokens)))))]
+        : [h("div", { class: "soft" }, "No use")]];
+    },
+    side: h("span", { class: "number grow end", title: "Total of the days in the chart" }, short(days.reduce((a, d) => a + total(byDay.get(d)), 0))),
+  };
+}
+
+/** The highest share of a limit that was used on each day. */
+function limitDays(limit, past) {
+  // Less than one percent left is shown as none in the rows above too.
+  const isOut = (d) => d.used > 99, text = (d) => isOut(d) ? "used up" : `${Math.round(d.used)}% used`;
+  const clock = (d) => new Date(d.at * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const fill = limit.kind === "claude" && allAccounts().includes(limit.account) ? color(limit.account) : "var(--link)";
+  return {
+    label: `Highest use of the limit ${limit.title} per day, ${limit.owner}`, scale: (v) => `${v}%`, top: 100,
+    bars: (day) => limit.days[day] ? [[limit.days[day].used, isOut(limit.days[day]) ? "var(--bad)" : fill]] : [],
+    details: (day) => {
+      const used = limit.days[day], others = past.filter((l) => l !== limit && l.owner === limit.owner && l.days[day]);
+      return [used ? text(used) : "", [h("div", { class: "soft" }, used ? `${limit.title} · highest at ${clock(used)}` : `${limit.title} · not read on this day`),
+        others.length ? h("hr") : null, ...others.map((l) => h("div", { class: "row" }, h("span", { class: "grow cut" }, l.title), h("span", { class: "number" }, text(l.days[day]))))].filter(Boolean)];
+    },
+    side: h("span", { class: "grow cut end", title: `${limit.owner}: the highest share used on each day. Red is a day on which the limit was used up.` }, limit.owner),
+  };
 }
 
 function addAccount() {
@@ -367,7 +407,7 @@ function usagePage() {
       : allAccounts().length ? h("div", { class: "small soft" }, accounts.length ? "No use in this period." : "No accounts to show. Turn one on in Settings.")
       : h("div", { class: "card small stack" }, h("div", {}, "No Claude Code records on this computer yet."), h("div", { class: "soft" }, "Tokens appear once you use Claude Code or the Code tab of the Claude app here. Chats on claude.ai leave no records."),
         h("button", { class: "link", disabled: !!view.waiting, onclick: () => signIn("claude") }, "Sign in to Claude for its limits…")),
-    settings().showsChart && (accounts.length || state.server?.days.length) ? chart(accounts) : null,
+    settings().showsChart && (accounts.length || state.server?.days.length || state.limitDays.length) ? chart(accounts) : null,
     state.server ? serverPart(period) : null,
     state.server ? apiPart(period) : null,
     // A sign-in under way has its cancel button here.
@@ -413,7 +453,7 @@ function settingsPage() {
   return [
     h("section", { class: "stack" }, h("h2", {}, "Panel"), state.system !== "windows" ? h("label", { class: "row" }, h("span", { class: "grow" }, beside), h("select", { "aria-label": beside, ...picking, onchange: (e) => { view.picking = 0; change({ menuBar: e.target.value }); } },
       [["today", "Tokens today"], ["week", "Tokens, 7 days"], ["month", "Tokens, 30 days"], ["limit", "Lowest limit"], ["none", "Icon only"]].map(([id, text]) => h("option", { value: id, selected: id === settings().menuBar }, text)))) : null,
-      toggle("sortsByUse", "Most used account first"), toggle("showsChart", "Chart of daily use"), toggle("showsProviders", "Other providers"), state.desktop ? toggle("showsProfiles", "Claude profiles") : null,
+      toggle("sortsByUse", "Most used account first"), toggle("showsChart", "Chart of tokens and limits"), toggle("showsProviders", "Other providers"), state.desktop ? toggle("showsProfiles", "Claude profiles") : null,
       state.desktop?.profiles.length > 1 ? toggle("syncsSsh", "Same SSH hosts in all Claude profiles") : null,
       h("label", { class: "row" }, h("input", { type: "checkbox", checked: state.autostart, onchange: async (e) => { try { await invoke("autostart", { on: e.target.checked }); } catch (error) { view.notice = String(error); } await load(); } }), "Start when I sign in to this computer")),
     known.length ? h("section", { class: "stack" }, h("h2", {}, "Shown in the total"), known.map((a) => h("label", { class: "row" },

@@ -11,6 +11,7 @@ pub mod profiles;
 pub mod server;
 pub mod summary;
 pub mod tools;
+pub mod trail;
 pub mod transcript;
 
 use serde::{Deserialize, Serialize};
